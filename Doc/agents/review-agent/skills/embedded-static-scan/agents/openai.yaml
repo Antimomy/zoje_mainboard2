@@ -1,0 +1,5 @@
+version: 1
+interface:
+  display_name: Embedded Static Scan
+  short_description: Analyze embedded C/C++ projects and produce a full priority-sorted static-analysis report.
+  default_prompt: Analyze this embedded software project, run an appropriate static scan path, normalize the findings, and report all issues sorted by priority with actionable remediation guidance.

@@ -1,0 +1,4 @@
+﻿interface:
+  display_name: "Embedded Keil Debug"
+  short_description: "Automate Keil build, flash, RTT logs."
+  default_prompt: "Build, flash, and monitor RTT logs for the current embedded project using configured Keil and SEGGER paths."

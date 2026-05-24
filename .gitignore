@@ -1,0 +1,37 @@
+# 忽略所有.o文件
+*.o
+
+# 忽略所有.d文件
+*.d
+
+# 忽略所有.map文件
+*.map
+
+# 忽略所有.hex文件
+*.hex
+
+# 忽略 Listings 文件夹内的所有文件
+Workspace/User/Listings/*
+
+# 忽略 Objects 文件夹内的所有文件
+Workspace/User/Objects/*
+
+# 忽略 Reference 文件夹
+/Reference/
+
+# 忽略 Middleware 中的文档和网页产物，只保留源码/配置文件
+Workspace/Middleware/**/*.html
+Workspace/Middleware/**/*.md
+Workspace/Middleware/**/*.txt
+Workspace/Middleware/**/doc/doxygen/output/
+
+# 忽略虚拟环境文件夹
+.venv/
+
+# 忽略 Keil 用户配置文件
+*.uvguix.*
+*.uvoptx
+
+#忽略日志文件
+*.log
+
