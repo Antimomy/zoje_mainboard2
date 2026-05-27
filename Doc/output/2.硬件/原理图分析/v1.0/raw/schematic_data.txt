@@ -1,0 +1,2153 @@
+========================================================================
+  Schematic Parse Results
+========================================================================
+
+  Total Components: 242  (R: 97, C: 66, U: 21)
+  Total Nets:      210
+
+========================================================================
+  Section 1 — Component List
+========================================================================
+
+  Desig    Type         Pins   Comment                                         
+  -------- ------------ ------ ------------------------------------------------
+  C1       R/C          2                                                      
+  C2       R/C          2                                                      
+  C3       R/C          2                                                      
+  C4       R/C          2                                                      
+  C5       R/C          2                                                      
+  C6       R/C          2                                                      
+  C7       R/C          2                                                      
+  C8       R/C          2                                                      
+  C9       R/C          2                                                      
+  C10      R/C          2                                                      
+  C11      R/C          2                                                      
+  C12      R/C          2                                                      
+  C13      R/C          2                                                      
+  C14      R/C          2                                                      
+  C15      R/C          2                                                      
+  C16      R/C          2                                                      
+  C17      R/C          2                                                      
+  C18      R/C          2                                                      
+  C19      R/C          2                                                      
+  C20      R/C          2                                                      
+  C21      R/C          2                                                      
+  C22      R/C          2                                                      
+  C23      R/C          2                                                      
+  C24      R/C          2                                                      
+  C25      R/C          2                                                      
+  C26      R/C          2                                                      
+  C27      R/C          2                                                      
+  C28      R/C          2                                                      
+  C29      R/C          2                                                      
+  C30      R/C          2                                                      
+  C31      R/C          2                                                      
+  C32      R/C          2                                                      
+  C33      R/C          2                                                      
+  C34      R/C          2                                                      
+  C35      R/C          2                                                      
+  C36      R/C          2                                                      
+  C37      R/C          2                                                      
+  C38      R/C          2                                                      
+  C39      R/C          2                                                      
+  C40      R/C          2                                                      
+  C41      R/C          2                                                      
+  C42      R/C          2                                                      
+  C43      R/C          2                                                      
+  C44      R/C          2                                                      
+  C45      R/C          2                                                      
+  C46      R/C          2                                                      
+  C47      R/C          2                                                      
+  C48      R/C          2                                                      
+  C49      R/C          2                                                      
+  C50      R/C          2                                                      
+  C51      R/C          2                                                      
+  C52      R/C          2                                                      
+  C53      R/C          2                                                      
+  C54      R/C          2                                                      
+  C55      R/C          2                                                      
+  C56      R/C          2                                                      
+  C57      R/C          2                                                      
+  C58      R/C          2                                                      
+  C59      R/C          2                                                      
+  CE1      R/C          2                                                      
+  CE2      R/C          2                                                      
+  CE3      R/C          2                                                      
+  CE4      R/C          2                                                      
+  CE5      R/C          2                                                      
+  CE6      R/C          2                                                      
+  CE7      R/C          2                                                      
+  D1       Other        2                                                      
+  D2       Other        2                                                      
+  D3       Other        2                                                      
+  D4       Other        2                                                      
+  D5       Other        2                                                      
+  D6       Other        2                                                      
+  D7       Other        2                                                      
+  D8       Other        2                                                      
+  D9       Other        2                                                      
+  J1       Other        4                                                      
+  L1       Other        2                                                      
+  L2       Other        2                                                      
+  M1       Other        1                                                      
+  M2       Other        1                                                      
+  M3       Other        1                                                      
+  M4       Other        1                                                      
+  P1       Other        2                                                      
+  P2       Other        2                                                      
+  P3       Other        2                                                      
+  P4       Other        2                                                      
+  P5       Other        2                                                      
+  P6       Other        2                                                      
+  P7       Other        4                                                      
+  P8       Other        4                                                      
+  P9       Other        2                                                      
+  P10      Other        2                                                      
+  P11      Other        2                                                      
+  P12      Other        2                                                      
+  P13      Other        3                                                      
+  P14      Other        3                                                      
+  P15      Other        3                                                      
+  P16      Other        3                                                      
+  P17      Other        2                                                      
+  P18      Other        2                                                      
+  P19      Other        3                                                      
+  P20      Other        3                                                      
+  P21      Other        3                                                      
+  P22      Other        2                                                      
+  P23      Other        2                                                      
+  P24      Other        2                                                      
+  P25      Other        2                                                      
+  P26      Other        2                                                      
+  P27      Other        3                                                      
+  P28      Other        2                                                      
+  P29      Other        3                                                      
+  Q1       Other        3                                                      
+  Q2       Other        3                                                      
+  Q3       Other        3                                                      
+  Q4       Other        3                                                      
+  Q5       Other        3                                                      
+  Q6       Other        3                                                      
+  Q7       Other        3                                                      
+  Q8       Other        3                                                      
+  R1       R/C          2                                                      
+  R2       R/C          2                                                      
+  R3       R/C          2                                                      
+  R4       R/C          2                                                      
+  R5       R/C          2                                                      
+  R6       R/C          2                                                      
+  R7       R/C          2                                                      
+  R8       R/C          2                                                      
+  R9       R/C          2                                                      
+  R10      R/C          2                                                      
+  R11      R/C          2                                                      
+  R12      R/C          2                                                      
+  R13      R/C          2                                                      
+  R14      R/C          2                                                      
+  R15      R/C          2                                                      
+  R16      R/C          2                                                      
+  R17      R/C          2                                                      
+  R18      R/C          2                                                      
+  R19      R/C          2                                                      
+  R20      R/C          2                                                      
+  R21      R/C          2                                                      
+  R22      R/C          2                                                      
+  R23      R/C          2                                                      
+  R24      R/C          2                                                      
+  R25      R/C          2                                                      
+  R26      R/C          2                                                      
+  R27      R/C          2                                                      
+  R28      R/C          2                                                      
+  R29      R/C          2                                                      
+  R30      R/C          2                                                      
+  R31      R/C          2                                                      
+  R32      R/C          2                                                      
+  R33      R/C          2                                                      
+  R34      R/C          2                                                      
+  R35      R/C          2                                                      
+  R36      R/C          2                                                      
+  R37      R/C          2                                                      
+  R38      R/C          2                                                      
+  R39      R/C          2                                                      
+  R40      R/C          2                                                      
+  R41      R/C          2                                                      
+  R42      R/C          2                                                      
+  R43      R/C          2                                                      
+  R44      R/C          2                                                      
+  R45      R/C          2                                                      
+  R46      R/C          2                                                      
+  R47      R/C          2                                                      
+  R48      R/C          2                                                      
+  R49      R/C          2                                                      
+  R50      R/C          2                                                      
+  R51      R/C          2                                                      
+  R52      R/C          2                                                      
+  R53      R/C          2                                                      
+  R54      R/C          2                                                      
+  R55      R/C          2                                                      
+  R56      R/C          2                                                      
+  R57      R/C          2                                                      
+  R58      R/C          2                                                      
+  R59      R/C          2                                                      
+  R60      R/C          2                                                      
+  R61      R/C          2                                                      
+  R62      R/C          2                                                      
+  R63      R/C          2                                                      
+  R64      R/C          2                                                      
+  R65      R/C          2                                                      
+  R66      R/C          2                                                      
+  R67      R/C          2                                                      
+  R68      R/C          2                                                      
+  R69      R/C          2                                                      
+  R70      R/C          2                                                      
+  R71      R/C          2                                                      
+  R72      R/C          2                                                      
+  R73      R/C          2                                                      
+  R74      R/C          2                                                      
+  R75      R/C          2                                                      
+  R76      R/C          2                                                      
+  R77      R/C          2                                                      
+  R78      R/C          2                                                      
+  R79      R/C          2                                                      
+  R80      R/C          2                                                      
+  R81      R/C          2                                                      
+  R82      R/C          2                                                      
+  RRS1     R/C          2                                                      
+  RST1     R/C          2                                                      
+  RT1      R/C          2                                                      
+  RT2      R/C          2                                                      
+  RT3      R/C          2                                                      
+  RT4      R/C          2                                                      
+  RT5      R/C          2                                                      
+  RT6      R/C          2                                                      
+  RT7      R/C          2                                                      
+  RT8      R/C          2                                                      
+  RT9      R/C          2                                                      
+  RT10     R/C          2                                                      
+  RT11     R/C          2                                                      
+  RT12     R/C          2                                                      
+  RT13     R/C          2                                                      
+  TVS1     Other        3                                                      
+  TVS2     Other        3                                                      
+  TVS3     Other        3                                                      
+  TVS4     Other        3                                                      
+  U1       IC/Module    9                                                      
+  U2       IC/Module    5                                                      
+  U3       IC/Module    8                                                      
+  U4       IC/Module    8                                                      
+  U6       IC/Module    8                                                      
+  U7       IC/Module    8                                                      
+  U8       IC/Module    8                                                      
+  U9       IC/Module    8                                                      
+  U10      IC/Module    16                                                     
+  U11      IC/Module    8                                                      
+  U12      IC/Module    4                                                      
+  U13      IC/Module    4                                                      
+  U14      IC/Module    8                                                      
+  U15      IC/Module    4                                                      
+  U16      IC/Module    5                                                      
+  U17      IC/Module    20                                                     
+  U18      IC/Module    4                                                      
+  U19      IC/Module    4                                                      
+  U20      IC/Module    4                                                      
+  U5A      IC/Module    84                                                     
+  U5B      IC/Module    16                                                     
+  Y1       Other        4                                                      
+
+========================================================================
+  Section 2 — Component Pin Details
+========================================================================
+
+  C1 
+    Pins (2): C1-1, C1-2
+
+  C2 
+    Pins (2): C2-1, C2-2
+
+  C3 
+    Pins (2): C3-1, C3-2
+
+  C4 
+    Pins (2): C4-1, C4-2
+
+  C5 
+    Pins (2): C5-1, C5-2
+
+  C6 
+    Pins (2): C6-1, C6-2
+
+  C7 
+    Pins (2): C7-1, C7-2
+
+  C8 
+    Pins (2): C8-1, C8-2
+
+  C9 
+    Pins (2): C9-1, C9-2
+
+  C10 
+    Pins (2): C10-1, C10-2
+
+  C11 
+    Pins (2): C11-1, C11-2
+
+  C12 
+    Pins (2): C12-1, C12-2
+
+  C13 
+    Pins (2): C13-1, C13-2
+
+  C14 
+    Pins (2): C14-1, C14-2
+
+  C15 
+    Pins (2): C15-1, C15-2
+
+  C16 
+    Pins (2): C16-1, C16-2
+
+  C17 
+    Pins (2): C17-1, C17-2
+
+  C18 
+    Pins (2): C18-1, C18-2
+
+  C19 
+    Pins (2): C19-1, C19-2
+
+  C20 
+    Pins (2): C20-1, C20-2
+
+  C21 
+    Pins (2): C21-1, C21-2
+
+  C22 
+    Pins (2): C22-1, C22-2
+
+  C23 
+    Pins (2): C23-1, C23-2
+
+  C24 
+    Pins (2): C24-1, C24-2
+
+  C25 
+    Pins (2): C25-1, C25-2
+
+  C26 
+    Pins (2): C26-1, C26-2
+
+  C27 
+    Pins (2): C27-1, C27-2
+
+  C28 
+    Pins (2): C28-1, C28-2
+
+  C29 
+    Pins (2): C29-1, C29-2
+
+  C30 
+    Pins (2): C30-1, C30-2
+
+  C31 
+    Pins (2): C31-1, C31-2
+
+  C32 
+    Pins (2): C32-1, C32-2
+
+  C33 
+    Pins (2): C33-1, C33-2
+
+  C34 
+    Pins (2): C34-1, C34-2
+
+  C35 
+    Pins (2): C35-1, C35-2
+
+  C36 
+    Pins (2): C36-1, C36-2
+
+  C37 
+    Pins (2): C37-1, C37-2
+
+  C38 
+    Pins (2): C38-1, C38-2
+
+  C39 
+    Pins (2): C39-1, C39-2
+
+  C40 
+    Pins (2): C40-1, C40-2
+
+  C41 
+    Pins (2): C41-1, C41-2
+
+  C42 
+    Pins (2): C42-1, C42-2
+
+  C43 
+    Pins (2): C43-1, C43-2
+
+  C44 
+    Pins (2): C44-1, C44-2
+
+  C45 
+    Pins (2): C45-1, C45-2
+
+  C46 
+    Pins (2): C46-1, C46-2
+
+  C47 
+    Pins (2): C47-1, C47-2
+
+  C48 
+    Pins (2): C48-1, C48-2
+
+  C49 
+    Pins (2): C49-1, C49-2
+
+  C50 
+    Pins (2): C50-1, C50-2
+
+  C51 
+    Pins (2): C51-1, C51-2
+
+  C52 
+    Pins (2): C52-1, C52-2
+
+  C53 
+    Pins (2): C53-1, C53-2
+
+  C54 
+    Pins (2): C54-1, C54-2
+
+  C55 
+    Pins (2): C55-1, C55-2
+
+  C56 
+    Pins (2): C56-1, C56-2
+
+  C57 
+    Pins (2): C57-1, C57-2
+
+  C58 
+    Pins (2): C58-1, C58-2
+
+  C59 
+    Pins (2): C59-1, C59-2
+
+  CE1 
+    Pins (2): CE1-1, CE1-2
+
+  CE2 
+    Pins (2): CE2-1, CE2-2
+
+  CE3 
+    Pins (2): CE3-1, CE3-2
+
+  CE4 
+    Pins (2): CE4-1, CE4-2
+
+  CE5 
+    Pins (2): CE5-1, CE5-2
+
+  CE6 
+    Pins (2): CE6-1, CE6-2
+
+  CE7 
+    Pins (2): CE7-1, CE7-2
+
+  D1 
+    Pins (2): D1-1, D1-2
+
+  D2 
+    Pins (2): D2-1, D2-2
+
+  D3 
+    Pins (2): D3-1, D3-2
+
+  D4 
+    Pins (2): D4-1, D4-2
+
+  D5 
+    Pins (2): D5-1, D5-2
+
+  D6 
+    Pins (2): D6-1, D6-2
+
+  D7 
+    Pins (2): D7-1, D7-2
+
+  D8 
+    Pins (2): D8-1, D8-2
+
+  D9 
+    Pins (2): D9-1, D9-2
+
+  J1 
+    Pins (4): J1-1, J1-2, J1-3, J1-4
+
+  L1 
+    Pins (2): L1-1, L1-2
+
+  L2 
+    Pins (2): L2-1, L2-2
+
+  M1 
+    Pins (1): M1-1
+
+  M2 
+    Pins (1): M2-1
+
+  M3 
+    Pins (1): M3-1
+
+  M4 
+    Pins (1): M4-1
+
+  P1 
+    Pins (2): P1-1, P1-2
+
+  P2 
+    Pins (2): P2-1, P2-2
+
+  P3 
+    Pins (2): P3-1, P3-2
+
+  P4 
+    Pins (2): P4-1, P4-2
+
+  P5 
+    Pins (2): P5-1, P5-2
+
+  P6 
+    Pins (2): P6-1, P6-2
+
+  P7 
+    Pins (4): P7-1, P7-2, P7-3, P7-4
+
+  P8 
+    Pins (4): P8-1, P8-2, P8-3, P8-4
+
+  P9 
+    Pins (2): P9-1, P9-2
+
+  P10 
+    Pins (2): P10-1, P10-2
+
+  P11 
+    Pins (2): P11-1, P11-2
+
+  P12 
+    Pins (2): P12-1, P12-2
+
+  P13 
+    Pins (3): P13-1, P13-2, P13-3
+
+  P14 
+    Pins (3): P14-1, P14-2, P14-3
+
+  P15 
+    Pins (3): P15-1, P15-2, P15-3
+
+  P16 
+    Pins (3): P16-1, P16-2, P16-3
+
+  P17 
+    Pins (2): P17-1, P17-2
+
+  P18 
+    Pins (2): P18-1, P18-2
+
+  P19 
+    Pins (3): P19-1, P19-2, P19-3
+
+  P20 
+    Pins (3): P20-1, P20-2, P20-3
+
+  P21 
+    Pins (3): P21-1, P21-2, P21-3
+
+  P22 
+    Pins (2): P22-1, P22-2
+
+  P23 
+    Pins (2): P23-1, P23-2
+
+  P24 
+    Pins (2): P24-1, P24-2
+
+  P25 
+    Pins (2): P25-1, P25-2
+
+  P26 
+    Pins (2): P26-1, P26-2
+
+  P27 
+    Pins (3): P27-1, P27-2, P27-3
+
+  P28 
+    Pins (2): P28-1, P28-2
+
+  P29 
+    Pins (3): P29-1, P29-2, P29-3
+
+  Q1 
+    Pins (3): Q1-1, Q1-2, Q1-3
+
+  Q2 
+    Pins (3): Q2-1, Q2-2, Q2-3
+
+  Q3 
+    Pins (3): Q3-1, Q3-2, Q3-3
+
+  Q4 
+    Pins (3): Q4-1, Q4-2, Q4-3
+
+  Q5 
+    Pins (3): Q5-1, Q5-2, Q5-3
+
+  Q6 
+    Pins (3): Q6-1, Q6-2, Q6-3
+
+  Q7 
+    Pins (3): Q7-1, Q7-2, Q7-3
+
+  Q8 
+    Pins (3): Q8-1, Q8-2, Q8-3
+
+  R1 
+    Pins (2): R1-1, R1-2
+
+  R2 
+    Pins (2): R2-1, R2-2
+
+  R3 
+    Pins (2): R3-1, R3-2
+
+  R4 
+    Pins (2): R4-1, R4-2
+
+  R5 
+    Pins (2): R5-1, R5-2
+
+  R6 
+    Pins (2): R6-1, R6-2
+
+  R7 
+    Pins (2): R7-1, R7-2
+
+  R8 
+    Pins (2): R8-1, R8-2
+
+  R9 
+    Pins (2): R9-1, R9-2
+
+  R10 
+    Pins (2): R10-1, R10-2
+
+  R11 
+    Pins (2): R11-1, R11-2
+
+  R12 
+    Pins (2): R12-1, R12-2
+
+  R13 
+    Pins (2): R13-1, R13-2
+
+  R14 
+    Pins (2): R14-1, R14-2
+
+  R15 
+    Pins (2): R15-1, R15-2
+
+  R16 
+    Pins (2): R16-1, R16-2
+
+  R17 
+    Pins (2): R17-1, R17-2
+
+  R18 
+    Pins (2): R18-1, R18-2
+
+  R19 
+    Pins (2): R19-1, R19-2
+
+  R20 
+    Pins (2): R20-1, R20-2
+
+  R21 
+    Pins (2): R21-1, R21-2
+
+  R22 
+    Pins (2): R22-1, R22-2
+
+  R23 
+    Pins (2): R23-1, R23-2
+
+  R24 
+    Pins (2): R24-1, R24-2
+
+  R25 
+    Pins (2): R25-1, R25-2
+
+  R26 
+    Pins (2): R26-1, R26-2
+
+  R27 
+    Pins (2): R27-1, R27-2
+
+  R28 
+    Pins (2): R28-1, R28-2
+
+  R29 
+    Pins (2): R29-1, R29-2
+
+  R30 
+    Pins (2): R30-1, R30-2
+
+  R31 
+    Pins (2): R31-1, R31-2
+
+  R32 
+    Pins (2): R32-1, R32-2
+
+  R33 
+    Pins (2): R33-1, R33-2
+
+  R34 
+    Pins (2): R34-1, R34-2
+
+  R35 
+    Pins (2): R35-1, R35-2
+
+  R36 
+    Pins (2): R36-1, R36-2
+
+  R37 
+    Pins (2): R37-1, R37-2
+
+  R38 
+    Pins (2): R38-1, R38-2
+
+  R39 
+    Pins (2): R39-1, R39-2
+
+  R40 
+    Pins (2): R40-1, R40-2
+
+  R41 
+    Pins (2): R41-1, R41-2
+
+  R42 
+    Pins (2): R42-1, R42-2
+
+  R43 
+    Pins (2): R43-1, R43-2
+
+  R44 
+    Pins (2): R44-1, R44-2
+
+  R45 
+    Pins (2): R45-1, R45-2
+
+  R46 
+    Pins (2): R46-1, R46-2
+
+  R47 
+    Pins (2): R47-1, R47-2
+
+  R48 
+    Pins (2): R48-1, R48-2
+
+  R49 
+    Pins (2): R49-1, R49-2
+
+  R50 
+    Pins (2): R50-1, R50-2
+
+  R51 
+    Pins (2): R51-1, R51-2
+
+  R52 
+    Pins (2): R52-1, R52-2
+
+  R53 
+    Pins (2): R53-1, R53-2
+
+  R54 
+    Pins (2): R54-1, R54-2
+
+  R55 
+    Pins (2): R55-1, R55-2
+
+  R56 
+    Pins (2): R56-1, R56-2
+
+  R57 
+    Pins (2): R57-1, R57-2
+
+  R58 
+    Pins (2): R58-1, R58-2
+
+  R59 
+    Pins (2): R59-1, R59-2
+
+  R60 
+    Pins (2): R60-1, R60-2
+
+  R61 
+    Pins (2): R61-1, R61-2
+
+  R62 
+    Pins (2): R62-1, R62-2
+
+  R63 
+    Pins (2): R63-1, R63-2
+
+  R64 
+    Pins (2): R64-1, R64-2
+
+  R65 
+    Pins (2): R65-1, R65-2
+
+  R66 
+    Pins (2): R66-1, R66-2
+
+  R67 
+    Pins (2): R67-1, R67-2
+
+  R68 
+    Pins (2): R68-1, R68-2
+
+  R69 
+    Pins (2): R69-1, R69-2
+
+  R70 
+    Pins (2): R70-1, R70-2
+
+  R71 
+    Pins (2): R71-1, R71-2
+
+  R72 
+    Pins (2): R72-1, R72-2
+
+  R73 
+    Pins (2): R73-1, R73-2
+
+  R74 
+    Pins (2): R74-1, R74-2
+
+  R75 
+    Pins (2): R75-1, R75-2
+
+  R76 
+    Pins (2): R76-1, R76-2
+
+  R77 
+    Pins (2): R77-1, R77-2
+
+  R78 
+    Pins (2): R78-1, R78-2
+
+  R79 
+    Pins (2): R79-1, R79-2
+
+  R80 
+    Pins (2): R80-1, R80-2
+
+  R81 
+    Pins (2): R81-1, R81-2
+
+  R82 
+    Pins (2): R82-1, R82-2
+
+  RRS1 
+    Pins (2): RRS1-1, RRS1-2
+
+  RST1 
+    Pins (2): RST1-1, RST1-2
+
+  RT1 
+    Pins (2): RT1-1, RT1-2
+
+  RT2 
+    Pins (2): RT2-1, RT2-2
+
+  RT3 
+    Pins (2): RT3-1, RT3-2
+
+  RT4 
+    Pins (2): RT4-1, RT4-2
+
+  RT5 
+    Pins (2): RT5-1, RT5-2
+
+  RT6 
+    Pins (2): RT6-1, RT6-2
+
+  RT7 
+    Pins (2): RT7-1, RT7-2
+
+  RT8 
+    Pins (2): RT8-1, RT8-2
+
+  RT9 
+    Pins (2): RT9-1, RT9-2
+
+  RT10 
+    Pins (2): RT10-1, RT10-2
+
+  RT11 
+    Pins (2): RT11-1, RT11-2
+
+  RT12 
+    Pins (2): RT12-1, RT12-2
+
+  RT13 
+    Pins (2): RT13-1, RT13-2
+
+  TVS1 
+    Pins (3): TVS1-1, TVS1-2, TVS1-3
+
+  TVS2 
+    Pins (3): TVS2-1, TVS2-2, TVS2-3
+
+  TVS3 
+    Pins (3): TVS3-1, TVS3-2, TVS3-3
+
+  TVS4 
+    Pins (3): TVS4-1, TVS4-2, TVS4-3
+
+  U1 
+    Pins (9): U1-0, U1-1, U1-2, U1-3, U1-4, U1-5, U1-6, U1-7, U1-8
+
+  U2 
+    Pins (5): U2-1, U2-2, U2-3, U2-4, U2-5
+
+  U3 
+    Pins (8): U3-1, U3-2, U3-3, U3-4, U3-5, U3-6, U3-7, U3-8
+
+  U4 
+    Pins (8): U4-1, U4-2, U4-3, U4-4, U4-5, U4-6, U4-7, U4-8
+
+  U6 
+    Pins (8): U6-1, U6-2, U6-3, U6-4, U6-5, U6-6, U6-7, U6-8
+
+  U7 
+    Pins (8): U7-1, U7-2, U7-3, U7-4, U7-5, U7-6, U7-7, U7-8
+
+  U8 
+    Pins (8): U8-1, U8-2, U8-3, U8-4, U8-5, U8-6, U8-7, U8-8
+
+  U9 
+    Pins (8): U9-1, U9-2, U9-3, U9-4, U9-5, U9-6, U9-7, U9-8
+
+  U10 
+    Pins (16): U10-1, U10-2, U10-3, U10-4, U10-5, U10-6, U10-7, U10-8, U10-9, U10-10, U10-11, U10-12, U10-13, U10-14, U10-15, U10-16
+
+  U11 
+    Pins (8): U11-1, U11-2, U11-3, U11-4, U11-5, U11-6, U11-7, U11-8
+
+  U12 
+    Pins (4): U12-1, U12-2, U12-3, U12-4
+
+  U13 
+    Pins (4): U13-1, U13-2, U13-3, U13-4
+
+  U14 
+    Pins (8): U14-1, U14-2, U14-3, U14-4, U14-5, U14-6, U14-7, U14-8
+
+  U15 
+    Pins (4): U15-1, U15-2, U15-3, U15-4
+
+  U16 
+    Pins (5): U16-1, U16-2, U16-3, U16-4, U16-5
+
+  U17 
+    Pins (20): U17-1, U17-2, U17-3, U17-4, U17-5, U17-6, U17-7, U17-8, U17-9, U17-10, U17-11, U17-12, U17-13, U17-14, U17-15, U17-16, U17-17, U17-18, U17-19, U17-20
+
+  U18 
+    Pins (4): U18-1, U18-2, U18-3, U18-4
+
+  U19 
+    Pins (4): U19-1, U19-2, U19-3, U19-4
+
+  U20 
+    Pins (4): U20-1, U20-2, U20-3, U20-4
+
+  U5A 
+    Pins (84): U5-1, U5-2, U5-3, U5-4, U5-5, U5-7, U5-8, U5-9, U5-12, U5-13, U5-14, U5-15, U5-16, U5-17, U5-18, U5-23, U5-24, U5-25, U5-26, U5-29, U5-30, U5-31, U5-32, U5-33, U5-34, U5-35, U5-36, U5-37, U5-38, U5-39, U5-40, U5-41, U5-42, U5-43, U5-44, U5-45, U5-46, U5-47, U5-48, U5-51, U5-52, U5-53, U5-54, U5-55, U5-56, U5-57, U5-58, U5-59, U5-60, U5-61, U5-62, U5-63, U5-64, U5-65, U5-66, U5-67, U5-68, U5-69, U5-70, U5-71, U5-72, U5-76, U5-77, U5-78, U5-79, U5-80, U5-81, U5-82, U5-83, U5-84, U5-85, U5-86, U5-87, U5-88, U5-89, U5-90, U5-91, U5-92, U5-93, U5-94, U5-95, U5-96, U5-97, U5-98
+
+  U5B 
+    Pins (16): U5-6, U5-10, U5-11, U5-19, U5-20, U5-21, U5-22, U5-27, U5-28, U5-49, U5-50, U5-73, U5-74, U5-75, U5-99, U5-100
+
+  Y1 
+    Pins (4): Y1-1, Y1-2, Y1-3, Y1-4
+
+
+========================================================================
+  Section 3 — Net Connections
+========================================================================
+
+  [C_MOT_ADC]  (3 pins)
+    C47-1, R66-1, U5-35
+
+  [Components]  (0 pins)
+    
+
+  [Decorative_LED1]  (2 pins)
+    P13-2, U17-15
+
+  [Decorative_LED2]  (2 pins)
+    P14-2, U17-16
+
+  [Decorative_LED3]  (2 pins)
+    P15-2, U17-17
+
+  [Decorative_LED4]  (2 pins)
+    P16-2, U17-18
+
+  [Degaussing_Ctrl]  (2 pins)
+    R79-1, U5-91
+
+  [Door1_Ctrl]  (2 pins)
+    R59-1, U5-34
+
+  [Door1_DET]  (4 pins)
+    C40-2, R55-2, U13-4, U5-33
+
+  [Door1_SIG]  (2 pins)
+    D5-2, P18-1
+
+  [Door2_Ctrl]  (2 pins)
+    R64-1, U5-32
+
+  [Door2_DET]  (4 pins)
+    C44-2, R62-2, U15-4, U5-31
+
+  [Door2_SIG]  (2 pins)
+    D6-2, P23-1
+
+  [Door3_Ctrl]  (2 pins)
+    R75-1, U5-30
+
+  [Door3_DET]  (4 pins)
+    C54-2, R72-2, U18-4, U5-29
+
+  [Door3_SIG]  (2 pins)
+    D7-2, P26-1
+
+  [Door_Limit1]  (4 pins)
+    C56-2, R73-2, U19-4, U5-57
+
+  [Door_Limit2]  (4 pins)
+    C58-2, R81-2, U20-4, U5-58
+
+  [GND]  (20 pins)
+    C1-1, C2-2, C5-1, C6-1, C7-1, C8-1, CE1-2, CE2-2, CE3-2, D1-1, D2-2, D3-2, P1-2, P2-2, P3-2, P4-2, P5-2, R6-1, U1-2, U2-2
+
+  [I_MOT_SIG]  (3 pins)
+    R65-2, RRS1-1, U14-7
+
+  [Lighting_LED1]  (2 pins)
+    P19-2, U17-14
+
+  [Lighting_LED2]  (2 pins)
+    P20-2, U17-13
+
+  [Lighting_LED3]  (2 pins)
+    P21-2, U17-12
+
+  [MCU_3V3]  (1 pins)
+    R7-1
+
+  [MCU_RESET]  (4 pins)
+    C14-2, R22-2, RST1-2, U5-14
+
+  [MOTOR_OUT1]  (2 pins)
+    P24-1, U14-6
+
+  [MOTOR_OUT2]  (2 pins)
+    P24-2, U14-8
+
+  [Motor_Ctrl1]  (2 pins)
+    U14-3, U5-55
+
+  [Motor_Ctrl2]  (2 pins)
+    U14-2, U5-56
+
+  [NetC10_2]  (3 pins)
+    C10-2, U5-12, Y1-3
+
+  [NetC13_2]  (3 pins)
+    C13-2, U5-13, Y1-1
+
+  [NetC22_1]  (2 pins)
+    C22-1, U10-1
+
+  [NetC22_2]  (2 pins)
+    C22-2, U10-3
+
+  [NetC23_2]  (2 pins)
+    C23-2, U10-2
+
+  [NetC24_1]  (2 pins)
+    C24-1, U10-4
+
+  [NetC24_2]  (2 pins)
+    C24-2, U10-5
+
+  [NetC25_2]  (2 pins)
+    C25-2, U10-6
+
+  [NetC39_1]  (3 pins)
+    C39-1, D4-1, U12-2
+
+  [NetC39_2]  (3 pins)
+    C39-2, R56-2, U12-1
+
+  [NetC3_1]  (5 pins)
+    C3-1, D1-2, L1-1, R1-2, U1-7
+
+  [NetC3_2]  (2 pins)
+    C3-2, U1-6
+
+  [NetC41_1]  (3 pins)
+    C41-1, D5-1, U13-2
+
+  [NetC41_2]  (3 pins)
+    C41-2, R57-2, U13-1
+
+  [NetC45_1]  (3 pins)
+    C45-1, D6-1, U15-2
+
+  [NetC45_2]  (3 pins)
+    C45-2, R63-2, U15-1
+
+  [NetC46_1]  (3 pins)
+    C46-1, R65-1, U16-1
+
+  [NetC46_2]  (4 pins)
+    C46-2, R68-1, R71-2, U16-3
+
+  [NetC4_1]  (7 pins)
+    C4-1, C6-2, CE3-1, L1-2, R2-2, R4-1, R5-2
+
+  [NetC4_2]  (4 pins)
+    C4-2, R4-2, R6-2, U1-5
+
+  [NetC55_1]  (3 pins)
+    C55-1, D7-1, U18-2
+
+  [NetC55_2]  (3 pins)
+    C55-2, R74-2, U18-1
+
+  [NetC57_1]  (3 pins)
+    C57-1, D8-1, U19-2
+
+  [NetC57_2]  (3 pins)
+    C57-2, R76-2, U19-1
+
+  [NetC59_1]  (3 pins)
+    C59-1, D9-1, U20-2
+
+  [NetC59_2]  (3 pins)
+    C59-2, R82-2, U20-1
+
+  [NetC7_2]  (4 pins)
+    C7-2, R7-2, R8-2, U2-5
+
+  [NetD2_1]  (2 pins)
+    D2-1, R5-1
+
+  [NetD3_1]  (2 pins)
+    D3-1, R8-1
+
+  [NetM1_1]  (1 pins)
+    M1-1
+
+  [NetM2_1]  (1 pins)
+    M2-1
+
+  [NetM3_1]  (1 pins)
+    M3-1
+
+  [NetM4_1]  (1 pins)
+    M4-1
+
+  [NetP11_1]  (2 pins)
+    P11-1, RT10-1
+
+  [NetP11_2]  (2 pins)
+    P11-2, Q4-3
+
+  [NetP12_1]  (2 pins)
+    P12-1, RT11-1
+
+  [NetP12_2]  (2 pins)
+    P12-2, Q5-3
+
+  [NetP22_1]  (2 pins)
+    P22-1, RT12-1
+
+  [NetP22_2]  (2 pins)
+    P22-2, Q6-3
+
+  [NetP25_1]  (2 pins)
+    P25-1, RT13-1
+
+  [NetP25_2]  (2 pins)
+    P25-2, Q7-3
+
+  [NetP28_2]  (2 pins)
+    P28-2, Q8-3
+
+  [NetP7_1]  (2 pins)
+    P7-1, RT4-1
+
+  [NetQ1_1]  (2 pins)
+    Q1-1, R17-1
+
+  [NetQ1_3]  (4 pins)
+    Q1-3, R13-2, U3-2, U3-3
+
+  [NetQ2_1]  (2 pins)
+    Q2-1, R31-1
+
+  [NetQ2_3]  (4 pins)
+    Q2-3, R27-2, U6-2, U6-3
+
+  [NetQ3_1]  (2 pins)
+    Q3-1, R43-1
+
+  [NetQ3_3]  (4 pins)
+    Q3-3, R39-2, U8-2, U8-3
+
+  [NetQ4_1]  (3 pins)
+    Q4-1, R58-2, R60-2
+
+  [NetQ5_1]  (3 pins)
+    Q5-1, R59-2, R61-2
+
+  [NetQ6_1]  (3 pins)
+    Q6-1, R64-2, R67-2
+
+  [NetQ7_1]  (3 pins)
+    Q7-1, R75-2, R77-2
+
+  [NetQ8_1]  (3 pins)
+    Q8-1, R79-2, R80-2
+
+  [NetR14_1]  (4 pins)
+    R14-1, R15-2, R16-2, U3-6
+
+  [NetR15_1]  (3 pins)
+    R15-1, RT1-2, TVS1-2
+
+  [NetR16_1]  (4 pins)
+    R16-1, R19-2, R20-2, U3-7
+
+  [NetR18_1]  (2 pins)
+    R18-1, U4-6
+
+  [NetR19_1]  (3 pins)
+    R19-1, RT2-2, TVS1-1
+
+  [NetR1_1]  (2 pins)
+    R1-1, U1-8
+
+  [NetR21_2]  (2 pins)
+    R21-2, U5-94
+
+  [NetR28_1]  (4 pins)
+    R28-1, R29-2, R30-2, U6-6
+
+  [NetR29_1]  (3 pins)
+    R29-1, RT3-2, TVS2-2
+
+  [NetR30_1]  (4 pins)
+    R30-1, R33-2, R34-2, U6-7
+
+  [NetR32_1]  (2 pins)
+    R32-1, U7-6
+
+  [NetR33_1]  (3 pins)
+    R33-1, RT5-2, TVS2-1
+
+  [NetR3_2]  (2 pins)
+    R3-2, U1-3
+
+  [NetR40_1]  (4 pins)
+    R40-1, R41-2, R42-2, U8-6
+
+  [NetR41_1]  (3 pins)
+    R41-1, RT6-2, TVS3-2
+
+  [NetR42_1]  (4 pins)
+    R42-1, R45-2, R46-2, U8-7
+
+  [NetR44_1]  (2 pins)
+    R44-1, U9-6
+
+  [NetR45_1]  (3 pins)
+    R45-1, RT7-2, TVS3-1
+
+  [NetR51_1]  (3 pins)
+    R51-1, RT8-2, TVS4-2
+
+  [NetR51_2]  (2 pins)
+    R51-2, U10-14
+
+  [NetR52_1]  (2 pins)
+    R52-1, U11-6
+
+  [NetR53_1]  (3 pins)
+    R53-1, RT9-2, TVS4-1
+
+  [NetR53_2]  (2 pins)
+    R53-2, U10-13
+
+  [NetR66_2]  (3 pins)
+    R66-2, R71-1, U16-4
+
+  [NetR69_1]  (3 pins)
+    R69-1, R70-1, U14-4
+
+  [NetU10_10]  (1 pins)
+    U10-10
+
+  [NetU10_7]  (1 pins)
+    U10-7
+
+  [NetU10_8]  (1 pins)
+    U10-8
+
+  [NetU10_9]  (1 pins)
+    U10-9
+
+  [NetU17_1]  (1 pins)
+    U17-1
+
+  [NetU17_20]  (1 pins)
+    U17-20
+
+  [NetU1_4]  (1 pins)
+    U1-4
+
+  [NetU2_4]  (1 pins)
+    U2-4
+
+  [NetU5_1]  (1 pins)
+    U5-1
+
+  [NetU5_15]  (1 pins)
+    U5-15
+
+  [NetU5_16]  (1 pins)
+    U5-16
+
+  [NetU5_17]  (1 pins)
+    U5-17
+
+  [NetU5_18]  (1 pins)
+    U5-18
+
+  [NetU5_2]  (1 pins)
+    U5-2
+
+  [NetU5_25]  (1 pins)
+    U5-25
+
+  [NetU5_26]  (1 pins)
+    U5-26
+
+  [NetU5_3]  (1 pins)
+    U5-3
+
+  [NetU5_36]  (1 pins)
+    U5-36
+
+  [NetU5_37]  (1 pins)
+    U5-37
+
+  [NetU5_38]  (1 pins)
+    U5-38
+
+  [NetU5_39]  (1 pins)
+    U5-39
+
+  [NetU5_4]  (1 pins)
+    U5-4
+
+  [NetU5_40]  (1 pins)
+    U5-40
+
+  [NetU5_41]  (1 pins)
+    U5-41
+
+  [NetU5_42]  (1 pins)
+    U5-42
+
+  [NetU5_43]  (1 pins)
+    U5-43
+
+  [NetU5_44]  (1 pins)
+    U5-44
+
+  [NetU5_45]  (1 pins)
+    U5-45
+
+  [NetU5_46]  (1 pins)
+    U5-46
+
+  [NetU5_5]  (1 pins)
+    U5-5
+
+  [NetU5_51]  (1 pins)
+    U5-51
+
+  [NetU5_52]  (1 pins)
+    U5-52
+
+  [NetU5_53]  (1 pins)
+    U5-53
+
+  [NetU5_54]  (1 pins)
+    U5-54
+
+  [NetU5_59]  (1 pins)
+    U5-59
+
+  [NetU5_60]  (1 pins)
+    U5-60
+
+  [NetU5_61]  (1 pins)
+    U5-61
+
+  [NetU5_62]  (1 pins)
+    U5-62
+
+  [NetU5_63]  (1 pins)
+    U5-63
+
+  [NetU5_64]  (1 pins)
+    U5-64
+
+  [NetU5_65]  (1 pins)
+    U5-65
+
+  [NetU5_66]  (1 pins)
+    U5-66
+
+  [NetU5_67]  (1 pins)
+    U5-67
+
+  [NetU5_7]  (1 pins)
+    U5-7
+
+  [NetU5_70]  (1 pins)
+    U5-70
+
+  [NetU5_71]  (1 pins)
+    U5-71
+
+  [NetU5_73]  (1 pins)
+    U5-73
+
+  [NetU5_77]  (1 pins)
+    U5-77
+
+  [NetU5_8]  (1 pins)
+    U5-8
+
+  [NetU5_80]  (1 pins)
+    U5-80
+
+  [NetU5_85]  (1 pins)
+    U5-85
+
+  [NetU5_88]  (1 pins)
+    U5-88
+
+  [NetU5_89]  (1 pins)
+    U5-89
+
+  [NetU5_9]  (1 pins)
+    U5-9
+
+  [NetU5_90]  (1 pins)
+    U5-90
+
+  [NetU5_96]  (1 pins)
+    U5-96
+
+  [NetU5_98]  (1 pins)
+    U5-98
+
+  [Nets]  (0 pins)
+    
+
+  [PWM_LED1]  (2 pins)
+    U17-7, U5-92
+
+  [PWM_LED2]  (2 pins)
+    U17-8, U5-93
+
+  [PWM_LED3]  (2 pins)
+    U17-9, U5-95
+
+  [RE_DOOR _LIM1]  (2 pins)
+    D8-2, P27-2
+
+  [RE_DOOR _LIM2]  (2 pins)
+    D9-2, P29-2
+
+  [RS232_RX1]  (2 pins)
+    P10-2, RT9-1
+
+  [RS232_TX1]  (2 pins)
+    P10-1, RT8-1
+
+  [RS485_A0+]  (2 pins)
+    P6-1, RT1-1
+
+  [RS485_A1+]  (2 pins)
+    P7-3, RT3-1
+
+  [RS485_A2+]  (2 pins)
+    P8-3, RT6-1
+
+  [RS485_B0-]  (2 pins)
+    P6-2, RT2-1
+
+  [RS485_B1-]  (2 pins)
+    P7-4, RT5-1
+
+  [RS485_B2-]  (2 pins)
+    P8-4, RT7-1
+
+  [SWCLK]  (2 pins)
+    J1-3, U5-76
+
+  [SWDIO]  (2 pins)
+    J1-2, U5-72
+
+  [Serial_SIG_LED1]  (2 pins)
+    U17-6, U5-81
+
+  [Serial_SIG_LED2]  (2 pins)
+    U17-5, U5-82
+
+  [Serial_SIG_LED3]  (2 pins)
+    U17-4, U5-83
+
+  [Serial_SIG_LED4]  (2 pins)
+    U17-3, U5-84
+
+  [Shift_EN]  (3 pins)
+    R78-2, U17-10, U5-97
+
+  [UART0_RX]  (3 pins)
+    R10-2, U4-4, U5-69
+
+  [UART0_RX2]  (3 pins)
+    R11-2, U3-1, U4-1
+
+  [UART0_TX]  (3 pins)
+    R9-2, U4-5, U5-68
+
+  [UART0_TX2]  (3 pins)
+    R12-2, R17-2, U4-8
+
+  [UART1_RX]  (3 pins)
+    R24-2, U5-87, U7-4
+
+  [UART1_RX2]  (3 pins)
+    R25-2, U6-1, U7-1
+
+  [UART1_TX]  (3 pins)
+    R23-2, U5-86, U7-5
+
+  [UART1_TX2]  (3 pins)
+    R26-2, R31-2, U7-8
+
+  [UART2_RX]  (3 pins)
+    R36-2, U5-48, U9-4
+
+  [UART2_RX2]  (3 pins)
+    R37-2, U8-1, U9-1
+
+  [UART2_TX]  (3 pins)
+    R35-2, U5-47, U9-5
+
+  [UART2_TX2]  (3 pins)
+    R38-2, R43-2, U9-8
+
+  [UART3_RX]  (3 pins)
+    R48-2, U11-4, U5-79
+
+  [UART3_RX2]  (3 pins)
+    R49-2, U10-12, U11-1
+
+  [UART3_TX]  (3 pins)
+    R47-2, U11-5, U5-78
+
+  [UART3_TX2]  (3 pins)
+    R50-2, U10-11, U11-8
+
+  [Used_Door_Ctrl]  (2 pins)
+    R58-1, U5-24
+
+  [Used_Door_DET]  (4 pins)
+    C38-2, R54-2, U12-4, U5-23
+
+  [Used_Door_SIG]  (2 pins)
+    D4-2, P17-1
+
+  [VCC_12V]  (7 pins)
+    C1-2, C2-1, CE1-1, P2-1, P3-1, P4-1, P5-1
+
+  [VCC_24V]  (6 pins)
+    C5-2, CE2-1, P1-1, R3-1, U1-0, U1-1
+
+  [VCC_5V]  (4 pins)
+    C8-2, R2-1, U2-1, U2-3
+
+  [VDDA]  (4 pins)
+    C34-2, C35-2, L2-2, U5-22
+
+  [VDD_1]  (49 pins)
+    C12-1, C17-1, C20-1, C26-2, C27-2, C28-2, C29-2, C30-2, C31-2, C32-2, C33-2, C37-1, C50-2, C51-2, J1-1, L2-1, R10-1, R18-2, R22-1, R23-1, R24-1, R32-2, R35-1, R36-1, R44-2, R47-1, R48-1, R52-2, R54-1, R55-1, R62-1, R69-2, R72-1, R73-1, R78-1, R81-1, R9-1, U11-3, U17-2, U4-3, U5-100, U5-11, U5-21, U5-28, U5-50, U5-6, U5-75, U7-3, U9-3
+
+
+========================================================================
+  Section 4 — Pin-to-Net Map
+========================================================================
+
+  C1-1         -> GND
+  C1-2         -> VCC_12V
+  C2-1         -> VCC_12V
+  C2-2         -> GND
+  C3-1         -> NetC3_1
+  C3-2         -> NetC3_2
+  C4-1         -> NetC4_1
+  C4-2         -> NetC4_2
+  C5-1         -> GND
+  C5-2         -> VCC_24V
+  C6-1         -> GND
+  C6-2         -> NetC4_1
+  C7-1         -> GND
+  C7-2         -> NetC7_2
+  C8-1         -> GND
+  C8-2         -> VCC_5V
+  C10-2        -> NetC10_2
+  C12-1        -> VDD_1
+  C13-2        -> NetC13_2
+  C14-2        -> MCU_RESET
+  C17-1        -> VDD_1
+  C20-1        -> VDD_1
+  C22-1        -> NetC22_1
+  C22-2        -> NetC22_2
+  C23-2        -> NetC23_2
+  C24-1        -> NetC24_1
+  C24-2        -> NetC24_2
+  C25-2        -> NetC25_2
+  C26-2        -> VDD_1
+  C27-2        -> VDD_1
+  C28-2        -> VDD_1
+  C29-2        -> VDD_1
+  C30-2        -> VDD_1
+  C31-2        -> VDD_1
+  C32-2        -> VDD_1
+  C33-2        -> VDD_1
+  C34-2        -> VDDA
+  C35-2        -> VDDA
+  C37-1        -> VDD_1
+  C38-2        -> Used_Door_DET
+  C39-1        -> NetC39_1
+  C39-2        -> NetC39_2
+  C40-2        -> Door1_DET
+  C41-1        -> NetC41_1
+  C41-2        -> NetC41_2
+  C44-2        -> Door2_DET
+  C45-1        -> NetC45_1
+  C45-2        -> NetC45_2
+  C46-1        -> NetC46_1
+  C46-2        -> NetC46_2
+  C47-1        -> C_MOT_ADC
+  C50-2        -> VDD_1
+  C51-2        -> VDD_1
+  C54-2        -> Door3_DET
+  C55-1        -> NetC55_1
+  C55-2        -> NetC55_2
+  C56-2        -> Door_Limit1
+  C57-1        -> NetC57_1
+  C57-2        -> NetC57_2
+  C58-2        -> Door_Limit2
+  C59-1        -> NetC59_1
+  C59-2        -> NetC59_2
+  CE1-1        -> VCC_12V
+  CE1-2        -> GND
+  CE2-1        -> VCC_24V
+  CE2-2        -> GND
+  CE3-1        -> NetC4_1
+  CE3-2        -> GND
+  D1-1         -> GND
+  D1-2         -> NetC3_1
+  D2-1         -> NetD2_1
+  D2-2         -> GND
+  D3-1         -> NetD3_1
+  D3-2         -> GND
+  D4-1         -> NetC39_1
+  D4-2         -> Used_Door_SIG
+  D5-1         -> NetC41_1
+  D5-2         -> Door1_SIG
+  D6-1         -> NetC45_1
+  D6-2         -> Door2_SIG
+  D7-1         -> NetC55_1
+  D7-2         -> Door3_SIG
+  D8-1         -> NetC57_1
+  D8-2         -> RE_DOOR _LIM1
+  D9-1         -> NetC59_1
+  D9-2         -> RE_DOOR _LIM2
+  J1-1         -> VDD_1
+  J1-2         -> SWDIO
+  J1-3         -> SWCLK
+  L1-1         -> NetC3_1
+  L1-2         -> NetC4_1
+  L2-1         -> VDD_1
+  L2-2         -> VDDA
+  M1-1         -> NetM1_1
+  M2-1         -> NetM2_1
+  M3-1         -> NetM3_1
+  M4-1         -> NetM4_1
+  P1-1         -> VCC_24V
+  P1-2         -> GND
+  P2-1         -> VCC_12V
+  P2-2         -> GND
+  P3-1         -> VCC_12V
+  P3-2         -> GND
+  P4-1         -> VCC_12V
+  P4-2         -> GND
+  P5-1         -> VCC_12V
+  P5-2         -> GND
+  P6-1         -> RS485_A0+
+  P6-2         -> RS485_B0-
+  P7-1         -> NetP7_1
+  P7-3         -> RS485_A1+
+  P7-4         -> RS485_B1-
+  P8-3         -> RS485_A2+
+  P8-4         -> RS485_B2-
+  P10-1        -> RS232_TX1
+  P10-2        -> RS232_RX1
+  P11-1        -> NetP11_1
+  P11-2        -> NetP11_2
+  P12-1        -> NetP12_1
+  P12-2        -> NetP12_2
+  P13-2        -> Decorative_LED1
+  P14-2        -> Decorative_LED2
+  P15-2        -> Decorative_LED3
+  P16-2        -> Decorative_LED4
+  P17-1        -> Used_Door_SIG
+  P18-1        -> Door1_SIG
+  P19-2        -> Lighting_LED1
+  P20-2        -> Lighting_LED2
+  P21-2        -> Lighting_LED3
+  P22-1        -> NetP22_1
+  P22-2        -> NetP22_2
+  P23-1        -> Door2_SIG
+  P24-1        -> MOTOR_OUT1
+  P24-2        -> MOTOR_OUT2
+  P25-1        -> NetP25_1
+  P25-2        -> NetP25_2
+  P26-1        -> Door3_SIG
+  P27-2        -> RE_DOOR _LIM1
+  P28-2        -> NetP28_2
+  P29-2        -> RE_DOOR _LIM2
+  Q1-1         -> NetQ1_1
+  Q1-3         -> NetQ1_3
+  Q2-1         -> NetQ2_1
+  Q2-3         -> NetQ2_3
+  Q3-1         -> NetQ3_1
+  Q3-3         -> NetQ3_3
+  Q4-1         -> NetQ4_1
+  Q4-3         -> NetP11_2
+  Q5-1         -> NetQ5_1
+  Q5-3         -> NetP12_2
+  Q6-1         -> NetQ6_1
+  Q6-3         -> NetP22_2
+  Q7-1         -> NetQ7_1
+  Q7-3         -> NetP25_2
+  Q8-1         -> NetQ8_1
+  Q8-3         -> NetP28_2
+  R1-1         -> NetR1_1
+  R1-2         -> NetC3_1
+  R2-1         -> VCC_5V
+  R2-2         -> NetC4_1
+  R3-1         -> VCC_24V
+  R3-2         -> NetR3_2
+  R4-1         -> NetC4_1
+  R4-2         -> NetC4_2
+  R5-1         -> NetD2_1
+  R5-2         -> NetC4_1
+  R6-1         -> GND
+  R6-2         -> NetC4_2
+  R7-1         -> MCU_3V3
+  R7-2         -> NetC7_2
+  R8-1         -> NetD3_1
+  R8-2         -> NetC7_2
+  R9-1         -> VDD_1
+  R9-2         -> UART0_TX
+  R10-1        -> VDD_1
+  R10-2        -> UART0_RX
+  R11-2        -> UART0_RX2
+  R12-2        -> UART0_TX2
+  R13-2        -> NetQ1_3
+  R14-1        -> NetR14_1
+  R15-1        -> NetR15_1
+  R15-2        -> NetR14_1
+  R16-1        -> NetR16_1
+  R16-2        -> NetR14_1
+  R17-1        -> NetQ1_1
+  R17-2        -> UART0_TX2
+  R18-1        -> NetR18_1
+  R18-2        -> VDD_1
+  R19-1        -> NetR19_1
+  R19-2        -> NetR16_1
+  R20-2        -> NetR16_1
+  R21-2        -> NetR21_2
+  R22-1        -> VDD_1
+  R22-2        -> MCU_RESET
+  R23-1        -> VDD_1
+  R23-2        -> UART1_TX
+  R24-1        -> VDD_1
+  R24-2        -> UART1_RX
+  R25-2        -> UART1_RX2
+  R26-2        -> UART1_TX2
+  R27-2        -> NetQ2_3
+  R28-1        -> NetR28_1
+  R29-1        -> NetR29_1
+  R29-2        -> NetR28_1
+  R30-1        -> NetR30_1
+  R30-2        -> NetR28_1
+  R31-1        -> NetQ2_1
+  R31-2        -> UART1_TX2
+  R32-1        -> NetR32_1
+  R32-2        -> VDD_1
+  R33-1        -> NetR33_1
+  R33-2        -> NetR30_1
+  R34-2        -> NetR30_1
+  R35-1        -> VDD_1
+  R35-2        -> UART2_TX
+  R36-1        -> VDD_1
+  R36-2        -> UART2_RX
+  R37-2        -> UART2_RX2
+  R38-2        -> UART2_TX2
+  R39-2        -> NetQ3_3
+  R40-1        -> NetR40_1
+  R41-1        -> NetR41_1
+  R41-2        -> NetR40_1
+  R42-1        -> NetR42_1
+  R42-2        -> NetR40_1
+  R43-1        -> NetQ3_1
+  R43-2        -> UART2_TX2
+  R44-1        -> NetR44_1
+  R44-2        -> VDD_1
+  R45-1        -> NetR45_1
+  R45-2        -> NetR42_1
+  R46-2        -> NetR42_1
+  R47-1        -> VDD_1
+  R47-2        -> UART3_TX
+  R48-1        -> VDD_1
+  R48-2        -> UART3_RX
+  R49-2        -> UART3_RX2
+  R50-2        -> UART3_TX2
+  R51-1        -> NetR51_1
+  R51-2        -> NetR51_2
+  R52-1        -> NetR52_1
+  R52-2        -> VDD_1
+  R53-1        -> NetR53_1
+  R53-2        -> NetR53_2
+  R54-1        -> VDD_1
+  R54-2        -> Used_Door_DET
+  R55-1        -> VDD_1
+  R55-2        -> Door1_DET
+  R56-2        -> NetC39_2
+  R57-2        -> NetC41_2
+  R58-1        -> Used_Door_Ctrl
+  R58-2        -> NetQ4_1
+  R59-1        -> Door1_Ctrl
+  R59-2        -> NetQ5_1
+  R60-2        -> NetQ4_1
+  R61-2        -> NetQ5_1
+  R62-1        -> VDD_1
+  R62-2        -> Door2_DET
+  R63-2        -> NetC45_2
+  R64-1        -> Door2_Ctrl
+  R64-2        -> NetQ6_1
+  R65-1        -> NetC46_1
+  R65-2        -> I_MOT_SIG
+  R66-1        -> C_MOT_ADC
+  R66-2        -> NetR66_2
+  R67-2        -> NetQ6_1
+  R68-1        -> NetC46_2
+  R69-1        -> NetR69_1
+  R69-2        -> VDD_1
+  R70-1        -> NetR69_1
+  R71-1        -> NetR66_2
+  R71-2        -> NetC46_2
+  R72-1        -> VDD_1
+  R72-2        -> Door3_DET
+  R73-1        -> VDD_1
+  R73-2        -> Door_Limit1
+  R74-2        -> NetC55_2
+  R75-1        -> Door3_Ctrl
+  R75-2        -> NetQ7_1
+  R76-2        -> NetC57_2
+  R77-2        -> NetQ7_1
+  R78-1        -> VDD_1
+  R78-2        -> Shift_EN
+  R79-1        -> Degaussing_Ctrl
+  R79-2        -> NetQ8_1
+  R80-2        -> NetQ8_1
+  R81-1        -> VDD_1
+  R81-2        -> Door_Limit2
+  R82-2        -> NetC59_2
+  RRS1-1       -> I_MOT_SIG
+  RST1-2       -> MCU_RESET
+  RT1-1        -> RS485_A0+
+  RT1-2        -> NetR15_1
+  RT2-1        -> RS485_B0-
+  RT2-2        -> NetR19_1
+  RT3-1        -> RS485_A1+
+  RT3-2        -> NetR29_1
+  RT4-1        -> NetP7_1
+  RT5-1        -> RS485_B1-
+  RT5-2        -> NetR33_1
+  RT6-1        -> RS485_A2+
+  RT6-2        -> NetR41_1
+  RT7-1        -> RS485_B2-
+  RT7-2        -> NetR45_1
+  RT8-1        -> RS232_TX1
+  RT8-2        -> NetR51_1
+  RT9-1        -> RS232_RX1
+  RT9-2        -> NetR53_1
+  RT10-1       -> NetP11_1
+  RT11-1       -> NetP12_1
+  RT12-1       -> NetP22_1
+  RT13-1       -> NetP25_1
+  TVS1-1       -> NetR19_1
+  TVS1-2       -> NetR15_1
+  TVS2-1       -> NetR33_1
+  TVS2-2       -> NetR29_1
+  TVS3-1       -> NetR45_1
+  TVS3-2       -> NetR41_1
+  TVS4-1       -> NetR53_1
+  TVS4-2       -> NetR51_1
+  U1-0         -> VCC_24V
+  U1-1         -> VCC_24V
+  U1-2         -> GND
+  U1-3         -> NetR3_2
+  U1-4         -> NetU1_4
+  U1-5         -> NetC4_2
+  U1-6         -> NetC3_2
+  U1-7         -> NetC3_1
+  U1-8         -> NetR1_1
+  U2-1         -> VCC_5V
+  U2-2         -> GND
+  U2-3         -> VCC_5V
+  U2-4         -> NetU2_4
+  U2-5         -> NetC7_2
+  U3-1         -> UART0_RX2
+  U3-2         -> NetQ1_3
+  U3-3         -> NetQ1_3
+  U3-6         -> NetR14_1
+  U3-7         -> NetR16_1
+  U4-1         -> UART0_RX2
+  U4-3         -> VDD_1
+  U4-4         -> UART0_RX
+  U4-5         -> UART0_TX
+  U4-6         -> NetR18_1
+  U4-8         -> UART0_TX2
+  U5-1         -> NetU5_1
+  U5-2         -> NetU5_2
+  U5-3         -> NetU5_3
+  U5-4         -> NetU5_4
+  U5-5         -> NetU5_5
+  U5-6         -> VDD_1
+  U5-7         -> NetU5_7
+  U5-8         -> NetU5_8
+  U5-9         -> NetU5_9
+  U5-11        -> VDD_1
+  U5-12        -> NetC10_2
+  U5-13        -> NetC13_2
+  U5-14        -> MCU_RESET
+  U5-15        -> NetU5_15
+  U5-16        -> NetU5_16
+  U5-17        -> NetU5_17
+  U5-18        -> NetU5_18
+  U5-21        -> VDD_1
+  U5-22        -> VDDA
+  U5-23        -> Used_Door_DET
+  U5-24        -> Used_Door_Ctrl
+  U5-25        -> NetU5_25
+  U5-26        -> NetU5_26
+  U5-28        -> VDD_1
+  U5-29        -> Door3_DET
+  U5-30        -> Door3_Ctrl
+  U5-31        -> Door2_DET
+  U5-32        -> Door2_Ctrl
+  U5-33        -> Door1_DET
+  U5-34        -> Door1_Ctrl
+  U5-35        -> C_MOT_ADC
+  U5-36        -> NetU5_36
+  U5-37        -> NetU5_37
+  U5-38        -> NetU5_38
+  U5-39        -> NetU5_39
+  U5-40        -> NetU5_40
+  U5-41        -> NetU5_41
+  U5-42        -> NetU5_42
+  U5-43        -> NetU5_43
+  U5-44        -> NetU5_44
+  U5-45        -> NetU5_45
+  U5-46        -> NetU5_46
+  U5-47        -> UART2_TX
+  U5-48        -> UART2_RX
+  U5-50        -> VDD_1
+  U5-51        -> NetU5_51
+  U5-52        -> NetU5_52
+  U5-53        -> NetU5_53
+  U5-54        -> NetU5_54
+  U5-55        -> Motor_Ctrl1
+  U5-56        -> Motor_Ctrl2
+  U5-57        -> Door_Limit1
+  U5-58        -> Door_Limit2
+  U5-59        -> NetU5_59
+  U5-60        -> NetU5_60
+  U5-61        -> NetU5_61
+  U5-62        -> NetU5_62
+  U5-63        -> NetU5_63
+  U5-64        -> NetU5_64
+  U5-65        -> NetU5_65
+  U5-66        -> NetU5_66
+  U5-67        -> NetU5_67
+  U5-68        -> UART0_TX
+  U5-69        -> UART0_RX
+  U5-70        -> NetU5_70
+  U5-71        -> NetU5_71
+  U5-72        -> SWDIO
+  U5-73        -> NetU5_73
+  U5-75        -> VDD_1
+  U5-76        -> SWCLK
+  U5-77        -> NetU5_77
+  U5-78        -> UART3_TX
+  U5-79        -> UART3_RX
+  U5-80        -> NetU5_80
+  U5-81        -> Serial_SIG_LED1
+  U5-82        -> Serial_SIG_LED2
+  U5-83        -> Serial_SIG_LED3
+  U5-84        -> Serial_SIG_LED4
+  U5-85        -> NetU5_85
+  U5-86        -> UART1_TX
+  U5-87        -> UART1_RX
+  U5-88        -> NetU5_88
+  U5-89        -> NetU5_89
+  U5-90        -> NetU5_90
+  U5-91        -> Degaussing_Ctrl
+  U5-92        -> PWM_LED1
+  U5-93        -> PWM_LED2
+  U5-94        -> NetR21_2
+  U5-95        -> PWM_LED3
+  U5-96        -> NetU5_96
+  U5-97        -> Shift_EN
+  U5-98        -> NetU5_98
+  U5-100       -> VDD_1
+  U6-1         -> UART1_RX2
+  U6-2         -> NetQ2_3
+  U6-3         -> NetQ2_3
+  U6-6         -> NetR28_1
+  U6-7         -> NetR30_1
+  U7-1         -> UART1_RX2
+  U7-3         -> VDD_1
+  U7-4         -> UART1_RX
+  U7-5         -> UART1_TX
+  U7-6         -> NetR32_1
+  U7-8         -> UART1_TX2
+  U8-1         -> UART2_RX2
+  U8-2         -> NetQ3_3
+  U8-3         -> NetQ3_3
+  U8-6         -> NetR40_1
+  U8-7         -> NetR42_1
+  U9-1         -> UART2_RX2
+  U9-3         -> VDD_1
+  U9-4         -> UART2_RX
+  U9-5         -> UART2_TX
+  U9-6         -> NetR44_1
+  U9-8         -> UART2_TX2
+  U10-1        -> NetC22_1
+  U10-2        -> NetC23_2
+  U10-3        -> NetC22_2
+  U10-4        -> NetC24_1
+  U10-5        -> NetC24_2
+  U10-6        -> NetC25_2
+  U10-7        -> NetU10_7
+  U10-8        -> NetU10_8
+  U10-9        -> NetU10_9
+  U10-10       -> NetU10_10
+  U10-11       -> UART3_TX2
+  U10-12       -> UART3_RX2
+  U10-13       -> NetR53_2
+  U10-14       -> NetR51_2
+  U11-1        -> UART3_RX2
+  U11-3        -> VDD_1
+  U11-4        -> UART3_RX
+  U11-5        -> UART3_TX
+  U11-6        -> NetR52_1
+  U11-8        -> UART3_TX2
+  U12-1        -> NetC39_2
+  U12-2        -> NetC39_1
+  U12-4        -> Used_Door_DET
+  U13-1        -> NetC41_2
+  U13-2        -> NetC41_1
+  U13-4        -> Door1_DET
+  U14-2        -> Motor_Ctrl2
+  U14-3        -> Motor_Ctrl1
+  U14-4        -> NetR69_1
+  U14-6        -> MOTOR_OUT1
+  U14-7        -> I_MOT_SIG
+  U14-8        -> MOTOR_OUT2
+  U15-1        -> NetC45_2
+  U15-2        -> NetC45_1
+  U15-4        -> Door2_DET
+  U16-1        -> NetC46_1
+  U16-3        -> NetC46_2
+  U16-4        -> NetR66_2
+  U17-1        -> NetU17_1
+  U17-2        -> VDD_1
+  U17-3        -> Serial_SIG_LED4
+  U17-4        -> Serial_SIG_LED3
+  U17-5        -> Serial_SIG_LED2
+  U17-6        -> Serial_SIG_LED1
+  U17-7        -> PWM_LED1
+  U17-8        -> PWM_LED2
+  U17-9        -> PWM_LED3
+  U17-10       -> Shift_EN
+  U17-12       -> Lighting_LED3
+  U17-13       -> Lighting_LED2
+  U17-14       -> Lighting_LED1
+  U17-15       -> Decorative_LED1
+  U17-16       -> Decorative_LED2
+  U17-17       -> Decorative_LED3
+  U17-18       -> Decorative_LED4
+  U17-20       -> NetU17_20
+  U18-1        -> NetC55_2
+  U18-2        -> NetC55_1
+  U18-4        -> Door3_DET
+  U19-1        -> NetC57_2
+  U19-2        -> NetC57_1
+  U19-4        -> Door_Limit1
+  U20-1        -> NetC59_2
+  U20-2        -> NetC59_1
+  U20-4        -> Door_Limit2
+  Y1-1         -> NetC13_2
+  Y1-3         -> NetC10_2

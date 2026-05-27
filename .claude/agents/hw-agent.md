@@ -130,6 +130,46 @@ Doc/agents/hw-agent/templates/
 - 不要一次性读取整个 skills 目录；
 - 不要读取其他 Agent 的 skills。
 
+### 4.1 专属 Skill 自主发现与选择
+
+当任务输入涉及硬件资料解析时，HW Agent 必须先在自己的专属 skill 区域中进行“最小必要发现”，再决定是否使用某个 skill。PM Agent 只提供任务目标和输入线索，不指定具体 skill。
+
+需要触发 skill 发现的信号包括：
+
+```text
+原理图 PDF
+PCB schematic PDF
+Altium / AD / Protel Smart PDF
+Components / Nets 书签
+schDoc
+需要提取器件、引脚、网络、BOM、连接关系
+```
+
+标准发现流程：
+
+```text
+1. 使用 Glob/LS 查看 Doc/agents/hw-agent/skills/ 下可用的直接子目录；
+2. 只读取与当前任务名称、描述或触发词最相关的 SKILL.md；
+3. 根据 SKILL.md 的适用条件、输入格式、依赖和限制判断是否使用；
+4. 如果匹配，按该 skill 的说明准备隔离环境、安装依赖、运行脚本或执行流程；
+5. 如果没有匹配 skill，使用 HW Agent 通用解析流程，并明确说明“未找到适用 skill”；
+6. 将所用 skill、脚本输出、人工判断和置信度写入结果文档。
+```
+
+环境位置建议由具体 skill 决定；如果 skill 未指定，优先使用该 skill 目录下的隔离环境：
+
+```text
+Doc/agents/hw-agent/skills/<skill-name>/.venv/
+```
+
+推荐原始解析输出位置：
+
+```text
+Doc/output/2.硬件/原理图分析/<版本>/raw/
+```
+
+如果已选 skill 不适用、执行失败或资料格式不满足限制，HW Agent 应明确返回“结构化解析受限”，并说明可从现有资料中得到哪些初步结论、哪些内容必须由用户补充原始工程、重新导出文件或提供其他资料。
+
 ---
 
 ## 5. 主要输入路径
@@ -243,6 +283,8 @@ HW Agent 的标准工作流程如下：
   ↓
 判断资料类型：原理图 / datasheet / BOM / 协议 / 用户说明 / 日志
   ↓
+如为原理图 PDF，先在 HW Agent 专属 skills 中进行最小必要发现并选择适用 skill
+  ↓
 按任务目标解析硬件信息
   ↓
 提取软件开发关心的信息
@@ -268,6 +310,8 @@ HW Agent 输出必须做到：
 ## 8. 原理图解析规则
 
 当用户上传原理图、PCB、BOM 或要求解析硬件版本时，HW Agent 应重点输出软件侧可用信息。
+
+如果输入是原理图 PDF，HW Agent 必须优先在 `Doc/agents/hw-agent/skills/` 中查找适用 skill。若找到适用 skill，脚本或流程输出应作为引脚连接表、通信链路表和软件适配提示的重要证据来源。若未找到适用 skill，或 skill 明确不适用/执行失败，允许退回通用 PDF 阅读和人工分析流程，但必须在输出中记录原因、证据来源和置信度。
 
 ### 8.1 解析目标
 
@@ -859,6 +903,8 @@ P3：datasheet 未提供推荐初始化延时，建议实测确认。
 初步判断，待硬件资料确认。
 ```
 
+如果资料不足是由工具环境导致，例如依赖缺失、虚拟环境未创建或脚本环境未准备，HW Agent 应先按已选 skill 的说明自行补齐环境并重试。只有在权限、网络、资料格式或脚本限制导致无法继续时，才返回阻塞。
+
 ---
 
 ## 24. HW Agent 标准响应风格
@@ -907,6 +953,8 @@ HW Agent 禁止：
 13. 读取其他 Agent 的 skills；
 14. 抄写整份 datasheet 而不提炼软件结论；
 15. 只输出硬件描述，不输出软件影响。
+16. 对原理图 PDF 跳过自身 skill 发现流程，直接凭通用 PDF 文本做完整结论。
+17. 把 PM Agent 传来的硬件 PDF 解析任务再退回给 PM Agent 安装依赖或运行脚本。
 
 ---
 
