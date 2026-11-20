@@ -1,5 +1,6 @@
 #include "cmd_dispatch.h"
 
+#include "bsp_exti.h"
 #include "bsp_gpio.h"
 #include "bsp_iwdg.h"
 #include "bsp_rtt_log.h"
@@ -11,19 +12,24 @@
 #include "print_code.h"
 #include "printer_ZDT_X42S.h"
 #include "printer_common.h"
-#include "qr_print.h"
 #include "proto_types.h"
 #include "sensor_input.h"
+#include "servo_pwm.h"
 #include "task_autonomous.h"
 #include "task_patch_needle.h"
 #include "task_motor_ctrl.h"
 #include "task_print.h"
+
+#include "motor_pos.h"
+#include "motor_joy.h"
 
 #include <stddef.h>
 
 /* FreeRTOS 延时（LF 发送后等待打印机处理） */
 #include "FreeRTOS.h"
 #include "task.h"
+
+#include <string.h>
 
 /* ======== 私有类型定义 ======== */
 
@@ -65,6 +71,14 @@ static uint16_t s_ota_expected_seq = 0U;
 /* OTA 会话是否有效（seq 校验失败或未初始化时标记为 false） */
 static bool s_ota_session_valid = false;
 
+/* CHG-039 R-2：0x48 改为同步整幅打印后，原 42 行编号高度的断点续打
+ * 分区宏 WRAP_PRINT_NUMBER_ROWS 已无消费者，随断点续打一并移除。 */
+static uint16_t s_wrap_print_width = 384U;
+static uint16_t s_wrap_print_height = 64U;
+static uint16_t s_wrap_print_segments = 1U;
+static uint8_t s_wrap_print_number[32] = {'0','0','0','0','0','0','0','0'};
+static uint8_t s_wrap_print_number_len = PRINT_CODE_LEN;
+
 /* ======== 私有函数声明 ======== */
 
 /* 0x10 转盘电机旋转 (控制) — 由旧 0x00 电机参数设置重构 */
@@ -97,6 +111,10 @@ static BaseType_t cmd_handler_waste_wrap_query(uint8_t id, uint8_t type, uint8_t
                                                 const uint8_t *content, uint8_t content_len,
                                                 uint8_t *resp_buf, uint16_t *resp_len);
 
+static BaseType_t cmd_handler_wrap_print_cycle(uint8_t id, uint8_t type, uint8_t seq,
+                                               const uint8_t *content, uint8_t content_len,
+                                               uint8_t *resp_buf, uint16_t *resp_len);
+
 /* 0x13 震动电机控制 (控制) — 由旧 0x01 电机控制拆分 */
 static BaseType_t cmd_handler_vib_motor(uint8_t id, uint8_t type, uint8_t seq,
                                          const uint8_t *content, uint8_t content_len,
@@ -126,6 +144,10 @@ static BaseType_t cmd_handler_set_print_code(uint8_t id, uint8_t type, uint8_t s
 static BaseType_t cmd_handler_needle_dispense_ctrl(uint8_t id, uint8_t type, uint8_t seq,
                                                     const uint8_t *content, uint8_t content_len,
                                                     uint8_t *resp_buf, uint16_t *resp_len);
+/* 0x55 出针老化 (控制) — 跳过落针检测 */
+static BaseType_t cmd_handler_needle_aging(uint8_t id, uint8_t type, uint8_t seq,
+                                           const uint8_t *content, uint8_t content_len,
+                                           uint8_t *resp_buf, uint16_t *resp_len);
 
 /* 0x16 领针复合出针 (查询) */
 static BaseType_t cmd_handler_needle_dispense_query(uint8_t id, uint8_t type, uint8_t seq,
@@ -147,10 +169,30 @@ static BaseType_t cmd_handler_print_resume(uint8_t id, uint8_t type, uint8_t seq
                                             const uint8_t *content, uint8_t content_len,
                                             uint8_t *resp_buf, uint16_t *resp_len);
 
-/* 0x40 传感器状态查询 (查询) — TODO 桩 */
+/* 0x1A 废针包裹电机参数设置 (控制) */
+static BaseType_t cmd_handler_waste_wrap_cfg(uint8_t id, uint8_t type, uint8_t seq,
+                                              const uint8_t *content, uint8_t content_len,
+                                              uint8_t *resp_buf, uint16_t *resp_len);
+
+/* 0x1B 转盘电机参数设置 (控制) */
+static BaseType_t cmd_handler_rotary_cfg(uint8_t id, uint8_t type, uint8_t seq,
+                                          const uint8_t *content, uint8_t content_len,
+                                          uint8_t *resp_buf, uint16_t *resp_len);
+
+/* 0x40 传感器状态查询 (查询) */
 static BaseType_t cmd_handler_sensor_query(uint8_t id, uint8_t type, uint8_t seq,
                                             const uint8_t *content, uint8_t content_len,
                                             uint8_t *resp_buf, uint16_t *resp_len);
+
+/* 0x46 打印机纸张状态查询 (查询) */
+static BaseType_t cmd_handler_printer_query(uint8_t id, uint8_t type, uint8_t seq,
+                                             const uint8_t *content, uint8_t content_len,
+                                             uint8_t *resp_buf, uint16_t *resp_len);
+
+/* 0x2A 固件版本查询 (查询) */
+static BaseType_t cmd_handler_version_query(uint8_t id, uint8_t type, uint8_t seq,
+                                             const uint8_t *content, uint8_t content_len,
+                                             uint8_t *resp_buf, uint16_t *resp_len);
 
 /* 0x50 定位电机测试 (控制) — TODO 桩 */
 static BaseType_t cmd_handler_pos_test(uint8_t id, uint8_t type, uint8_t seq,
@@ -183,9 +225,29 @@ static BaseType_t cmd_handler_device_aging_query(uint8_t id, uint8_t type, uint8
                                                   uint8_t *resp_buf, uint16_t *resp_len);
 
 /* 0xF0 紧急停止 (紧急停止) — TODO 桩，由 task_protocol 提前拦截 */
+static BaseType_t cmd_handler_aging_stop(uint8_t id, uint8_t type, uint8_t seq,
+                                          const uint8_t *content, uint8_t content_len,
+                                          uint8_t *resp_buf, uint16_t *resp_len);
+
+/* 0xF0 紧急停止 (紧急停止) */
 static BaseType_t cmd_handler_emergency_stop(uint8_t id, uint8_t type, uint8_t seq,
                                               const uint8_t *content, uint8_t content_len,
                                               uint8_t *resp_buf, uint16_t *resp_len);
+
+/* 0x1C 转盘超时配置 (控制) */
+static BaseType_t cmd_handler_rotary_timeout_cfg(uint8_t id, uint8_t type, uint8_t seq,
+                                                   const uint8_t *content, uint8_t content_len,
+                                                   uint8_t *resp_buf, uint16_t *resp_len);
+
+/* 0x1D POS/JOY超时配置 (控制) */
+static BaseType_t cmd_handler_pos_joy_timeout_cfg(uint8_t id, uint8_t type, uint8_t seq,
+                                                    const uint8_t *content, uint8_t content_len,
+                                                    uint8_t *resp_buf, uint16_t *resp_len);
+
+/* 0x1E VIB震动时长配置 (控制) */
+static BaseType_t cmd_handler_vib_duration_cfg(uint8_t id, uint8_t type, uint8_t seq,
+                                                 const uint8_t *content, uint8_t content_len,
+                                                 uint8_t *resp_buf, uint16_t *resp_len);
 
 /* ---- OTA 命令处理函数 ---- */
 
@@ -225,12 +287,22 @@ static const cmd_entry_v2_t g_cmd_table[] = {
     { CMD_ID_PRINTER_CTRL,    CMD_ACCEPT_CONTROL, cmd_handler_printer_independent, NULL },
     { CMD_ID_PRINT_PAUSE,     CMD_ACCEPT_CONTROL, cmd_handler_print_pause,         NULL },
     { CMD_ID_PRINT_RESUME,    CMD_ACCEPT_CONTROL, cmd_handler_print_resume,        NULL },
+    { CMD_ID_WASTE_WRAP_CFG,  CMD_ACCEPT_CONTROL, cmd_handler_waste_wrap_cfg,      NULL },
+    { CMD_ID_ROTARY_CFG,      CMD_ACCEPT_CONTROL, cmd_handler_rotary_cfg,          NULL },
+    { CMD_ID_ROTARY_TIMEOUT_CFG,  CMD_ACCEPT_CONTROL, cmd_handler_rotary_timeout_cfg,  NULL },
+    { CMD_ID_POS_JOY_TIMEOUT_CFG, CMD_ACCEPT_CONTROL, cmd_handler_pos_joy_timeout_cfg, NULL },
+    { CMD_ID_VIB_DURATION_CFG,    CMD_ACCEPT_CONTROL, cmd_handler_vib_duration_cfg,    NULL },
+    { CMD_ID_WRAP_PRINT_CYCLE,    CMD_ACCEPT_CONTROL, cmd_handler_wrap_print_cycle,    NULL },
     { CMD_ID_SENSOR_QUERY,    CMD_ACCEPT_QUERY,   NULL,                           cmd_handler_sensor_query },
+    { CMD_ID_PRINTER_QUERY,   CMD_ACCEPT_QUERY,   NULL,                           cmd_handler_printer_query },
+    { CMD_ID_VERSION_QUERY,   CMD_ACCEPT_QUERY,   NULL,                           cmd_handler_version_query },
     { CMD_ID_POS_TEST,        CMD_ACCEPT_CONTROL, cmd_handler_pos_test,           NULL },
     { CMD_ID_JOY_TEST,        CMD_ACCEPT_CONTROL, cmd_handler_joy_test,           NULL },
     { CMD_ID_VIB_TEST,        CMD_ACCEPT_CONTROL, cmd_handler_vib_test,           NULL },
     { CMD_ID_WASTE_AGING,     CMD_ACCEPT_CONTROL, cmd_handler_waste_aging,        NULL },
     { CMD_ID_DEVICE_AGING,    CMD_ACCEPT_CONTROL | CMD_ACCEPT_QUERY, cmd_handler_device_aging_ctrl, cmd_handler_device_aging_query },
+    { CMD_ID_NEEDLE_AGING,    CMD_ACCEPT_CONTROL, cmd_handler_needle_aging,       NULL },
+    { CMD_ID_AGING_STOP,      CMD_ACCEPT_CONTROL, cmd_handler_aging_stop,         NULL },
     { CMD_ID_OTA_ENTER,       CMD_ACCEPT_CONTROL, cmd_handler_ota_enter,         NULL },
     { CMD_ID_OTA_DATA,        CMD_ACCEPT_CONTROL, cmd_handler_ota_data,          NULL },
     { CMD_ID_OTA_VERIFY,      CMD_ACCEPT_CONTROL, cmd_handler_ota_verify,        NULL },
@@ -240,6 +312,12 @@ static const cmd_entry_v2_t g_cmd_table[] = {
 /* ======== 分发表条目数 ======== */
 
 #define CMD_TABLE_SIZE  (sizeof(g_cmd_table) / sizeof(g_cmd_table[0]))
+
+/* ======== 电机实例外部引用 (定义在 task_motor_ctrl.c) ======== */
+
+extern motor_pos_t g_motor_pos;
+extern motor_joy_t g_motor_joy;
+extern motor_vib_t g_motor_vib;
 
 /* ======== ZDT 转盘电机 MODBUS 控制实例 ======== */
 
@@ -298,7 +376,8 @@ BaseType_t cmd_dispatch(uint8_t id, uint8_t type, uint8_t seq,
             cmd_handler_v2_fn_t handler = NULL;
 
             /* 根据帧类别选择对应 handler */
-            if (((type_class == FRAME_TYPE_CONTROL) || (type_class == FRAME_TYPE_OTA_CMD) || (type_class == FRAME_TYPE_OTA_DATA))
+            if (((type_class == FRAME_TYPE_CONTROL) || (type_class == FRAME_TYPE_EMERGENCY)
+                 || (type_class == FRAME_TYPE_OTA_CMD) || (type_class == FRAME_TYPE_OTA_DATA))
                 && ((g_cmd_table[i].accept_types & CMD_ACCEPT_CONTROL) != 0U)) {
                 handler = g_cmd_table[i].handler_control;
             } else if ((type_class == FRAME_TYPE_QUERY) && ((g_cmd_table[i].accept_types & CMD_ACCEPT_QUERY) != 0U)) {
@@ -325,7 +404,7 @@ BaseType_t cmd_dispatch(uint8_t id, uint8_t type, uint8_t seq,
 *    @param        type         类型 TP
 *    @param        seq          序列号 SS
 *    @param        content      数据区：
-*                               - 1B模式: [针盒编号 1B] (0x00=归零位, 1-31=目标针盒)
+*                               - 1B模式: [针盒编号 1B] (协议 1-based 1~35, 0x01=1号盒/零位, 0x23=35号盒)
 *                               - 2B模式: [保留 1B][步数 1B] (步数!=0 时按脉冲相对旋转)
 *    @param        content_len  数据区长度（期望 >= 1）
 *    @param        resp_buf     回复帧输出缓冲区
@@ -369,6 +448,17 @@ static BaseType_t cmd_handler_rotary_motor(uint8_t id, uint8_t type, uint8_t seq
 //                 (void*)content, content_len);
         len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
                                     EXC_INTERNAL_PARAM, NULL, 0U);
+        if (len > 0U) { *resp_len = len; }
+        return pdFAIL;
+    }
+
+    /* ---- G-1 跨实例互斥 (BLK-044, CHG-048 §7 第 18 条) ----
+     * 自治领针流程运行期间, CH0 转盘与 g_ch0_current_box 由自治实例占用,
+     * 协议侧必须干净拒绝: 不下发任何 MODBUS 帧、不改任何实例状态。
+     * 放在 PD0 探针检查之前, 使「自治占用中」优先于「探针故障」报出。 */
+    if (task_autonomous_is_idle() == 0U) {
+        len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
+                                    EXC_INTERNAL_BUSY, NULL, 0U);
         if (len > 0U) { *resp_len = len; }
         return pdFAIL;
     }
@@ -422,8 +512,8 @@ static BaseType_t cmd_handler_rotary_motor(uint8_t id, uint8_t type, uint8_t seq
             dir = (dir == MODBUS_ZDT_DIR_CW) ? MODBUS_ZDT_DIR_CCW : MODBUS_ZDT_DIR_CW;
         }
 
-        /* 速度 (临时假设: 使用默认速度 10 RPM, 待确认) */
-        speed_rpm = MODBUS_ZDT_EMM_DEFAULT_SPEED;
+        /* 速度 (使用 ZDT 实例当前配置速度) */
+        speed_rpm = (uint16_t)g_cmd_zdt_rotary.speed_hz;
 
 //        LOG_INFO("[CMD-ROTARY] calling modbus_zdt_rotary_position (dir=%u, pulses=%u, speed=%u)...",
 //                 dir, (unsigned int)pulses, speed_rpm);
@@ -440,10 +530,8 @@ static BaseType_t cmd_handler_rotary_motor(uint8_t id, uint8_t type, uint8_t seq
 
 //        LOG_INFO("[CMD-ROTARY] modbus_zdt_rotary_position SUCCESS, registering async notify");
 
-        /* 注册异步通知追踪 */
+        /* Return ACK first; COMPLETE is sent after the motor reaches DONE. */
         motor_ctrl_set_zdt0_pending(id, seq);
-
-        /* 异步型: 回复 ACK */
         len = frame_build_ack(resp_buf, FRAME_BUF_SIZE, id, seq);
         if (len == 0U) { *resp_len = 0U; return pdFAIL; }
         *resp_len = len;
@@ -451,22 +539,30 @@ static BaseType_t cmd_handler_rotary_motor(uint8_t id, uint8_t type, uint8_t seq
         return pdPASS;
     }
 
-    /* ---- 1B模式: 按针盒编号定位 (原逻辑, 向后兼容) ---- */
+    /* ---- 1B模式: 按针盒编号定位 (协议 1-based 1~34) ---- */
 //    LOG_INFO("[CMD-ROTARY] Enter 1B mode (box positioning)");
-    box_num = content[0U];
-//    LOG_INFO("[CMD-ROTARY] 1B mode: box_num=0x%02X", box_num);
 
-    /* 校验针盒编号: 0-31 (0-based, 0=归零位/回零) */
-    if (box_num >= MODBUS_ZDT_BOX_COUNT) {
-//        LOG_INFO("[CMD-ROTARY] FAIL: box_num out of range (0x%02X >= %u)",
-//                 box_num, (unsigned int)MODBUS_ZDT_BOX_COUNT);
+    /* 校验针盒编号: 协议 1-based 1~34(1=零位/1 号盒), 0x00 为兼容回零别名;
+     * 0x23(35) 及以上拒绝 (MODBUS_ZDT_BOX_COUNT=34, BLK-036) */
+    if (content[0U] > MODBUS_ZDT_BOX_COUNT) {
+//        LOG_INFO("[CMD-ROTARY] FAIL: box_num out of range (0x%02X > %u)",
+//                 content[0U], (unsigned int)MODBUS_ZDT_BOX_COUNT);
         len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
                                     EXC_INTERNAL_PARAM, NULL, 0U);
         if (len > 0U) { *resp_len = len; }
         return pdFAIL;
     }
 
+    /* 协议 1-based → 内部 0-based */
+    box_num = (content[0U] == 0U) ? 0U : (uint8_t)(content[0U] - 1U);
+//    LOG_INFO("[CMD-ROTARY] 1B mode: box_num=0x%02X", box_num);
+
 //    LOG_INFO("[CMD-ROTARY] calling modbus_zdt_rotary_goto (box_num=%u, offset_mode=NORMAL)...", box_num);
+
+    /* 归零命令日志 */
+    if (box_num == 0U) {
+        LOG_INFO("[CMD] Received HOME command (0x10 box=1 or compat 0x00)");   /* 协议 1 号盒 = 零位 */
+    }
 
     /* 启动 ZDT 转盘旋转至目标针盒（0x10 使用 OFFSET_MODE_NORMAL） */
     ret = modbus_zdt_rotary_goto(&g_cmd_zdt_rotary, box_num, OFFSET_MODE_NORMAL);
@@ -480,10 +576,8 @@ static BaseType_t cmd_handler_rotary_motor(uint8_t id, uint8_t type, uint8_t seq
 
 //    LOG_INFO("[CMD-ROTARY] modbus_zdt_rotary_goto SUCCESS, registering async notify");
 
-    /* 注册异步通知追踪（使用新 ID 0x10） */
+    /* Return ACK first; COMPLETE is sent after the motor reaches DONE. */
     motor_ctrl_set_zdt0_pending(id, seq);
-
-    /* 异步型: 回复 ACK */
     len = frame_build_ack(resp_buf, FRAME_BUF_SIZE, id, seq);
     if (len == 0U) { *resp_len = 0U; return pdFAIL; }
     *resp_len = len;
@@ -505,7 +599,7 @@ static BaseType_t cmd_handler_rotary_motor(uint8_t id, uint8_t type, uint8_t seq
 *    @note         查询响应数据区 3 字节：
 *                  [0] 结果: 0x00=成功
 *                  [1] 状态: 0x00=空闲, 0x01=运行中, 0x02=完成, 0x03=故障
-*                  [2] 当前针盒: 0x00=零位, 0x01-0x13=盒1-19, 0xFF=未校准
+*                  [2] 当前针盒: 0x01=1号盒/零位 ... 0x23=35号盒, 0xFF=未校准
 *    @author       Antimomy
 *    @date         2026/06/24
 **************************************************************************
@@ -527,8 +621,11 @@ static BaseType_t cmd_handler_rotary_motor_query(uint8_t id, uint8_t type, uint8
     /* 字节 1: 转盘电机运行状态（枚举值直接对应协议定义） */
     status_data[1U] = (uint8_t)modbus_zdt_get_state(&g_cmd_zdt_rotary);
 
-    /* 字节 2: 当前针盒编号（0=零位, 1-19=针盒, 0xFF=未校准） */
-    status_data[2U] = modbus_zdt_get_current_box();
+    /* 字节 2: 当前针盒编号（协议 1-based: 0x01=1号盒/零位 ... 0x23=35号盒, 0xFF=未校准） */
+    {
+        uint8_t cur = modbus_zdt_get_current_box();
+        status_data[2U] = (cur == 0xFFU) ? 0xFFU : (uint8_t)(cur + 1U);
+    }
 
     /* 回复完成帧 */
     len = frame_build_complete(resp_buf, FRAME_BUF_SIZE, id, seq,
@@ -659,32 +756,187 @@ static BaseType_t cmd_handler_joy_motor_query(uint8_t id, uint8_t type, uint8_t 
     return pdPASS;
 }
 
-/* ======== 0x12 废针包裹电机（还针操作：电机旋转 + 循环打印协同）(控制, 异步型) ======== */
+/* ======== 0x12 废针包裹电机（还针操作）(控制, 异步型) ======== */
 
 /*************************************************************************
-*    @brief        废针包裹电机处理 — 还针操作：ZDT CH1 电机旋转 + 热敏打印机循环打印 QR/黑块协同
+*    @brief        执行一幅 0x12 包针联动版面（CHG-039，同步、不经队列）
+*    @param        pw          黑块宽度（点，8 的倍数，上限 384）
+*    @param        ph          黑块高度（点）
+*    @param        seg         黑块分段数
+*    @param        dlen        显式编号长度，0 = 读 Flash 当前打印码
+*    @param        content     协议数据区（编号在 content[9..]）
+*    @param        content_len 协议数据区长度
+*    @retval       pdPASS 参数合法，已调用同步打印（底层打印失败不回传，
+*                          见 CHG-039 审核 P2-1：task_print_wrap_layout 与
+*                          PRINTER_ZDT_X42S_PrintBlackRect 均返回 void）
+*    @retval       pdFAIL 参数非法，未打印
+*    @note         版面顺序由 task_print_wrap_layout() 保证：
+*                  实心黑块 → 中间空行 → 编号 → 尾空行。
+*                  同时缓存版面参数，供 0x48 断点续打沿用。
+*    @author       Antimomy
+*    @date         2026/11/10 CHG-039 引入
+**************************************************************************
+*/
+static BaseType_t cmd_wrap_print_once(uint16_t pw, uint16_t ph, uint8_t seg,
+                                      uint8_t dlen, const uint8_t *content,
+                                      uint16_t content_len)
+{
+    uint8_t number[32];
+    uint8_t number_len = 0U;
+    uint8_t k;
+
+    /* pw 上限 384 dot = 纸宽，也是 PrintBlackRectRows() 的硬上限：
+     * 超过 384 时底层 (width_bytes > 48) 会静默 return false，
+     * 表现为「黑块一行不打、电机照常启动、回 ACK」。必须在此前置拒绝。 */
+    if ((pw == 0U) || ((pw % 8U) != 0U) || (pw > 384U) || (ph == 0U)
+        || (seg == 0U) || (dlen > 10U)) {
+        return pdFAIL;
+    }
+    if ((dlen != 0U) && ((uint16_t)(9U + dlen) > content_len)) {
+        return pdFAIL;
+    }
+
+    if (dlen == 0U) {
+        uint8_t code[PRINT_CODE_LEN];
+        if (print_code_get_current(code)) {
+            for (k = 0U; k < PRINT_CODE_LEN; k++) { number[k] = code[k]; }
+        } else {
+            for (k = 0U; k < PRINT_CODE_LEN; k++) { number[k] = (uint8_t)'0'; }
+        }
+        number_len = PRINT_CODE_LEN;
+    } else {
+        for (k = 0U; k < dlen; k++) { number[k] = content[9U + k]; }
+        number_len = dlen;
+    }
+
+    /* 缓存版面参数（0x48 断点续打沿用） */
+    s_wrap_print_width      = pw;
+    s_wrap_print_height     = (ph < 64U) ? 64U : ph;
+    s_wrap_print_segments   = seg;
+    s_wrap_print_number_len = number_len;
+    for (k = 0U; k < number_len; k++) { s_wrap_print_number[k] = number[k]; }
+
+    task_print_wrap_layout(pw, ph, seg, number, number_len);
+    return pdPASS;
+}
+
+/*************************************************************************
+*    @brief        判断打印端点是否忙（有光栅行在输出 / 队列中还有作业）
+*    @param        None
+*    @retval       pdTRUE  端点忙，此时整幅打印会与在途作业争用 UART3
+*    @retval       pdFALSE 端点空闲
+*    @note         CHG-039 审核 P2-4：工程内没有整幅版面级的互斥，
+*                  互斥粒度最细只到 tc_uart.c 的单次 tc_uart_write，
+*                  不足以保护一幅版面（编号光栅数据会跨两个 64 B 发送块）。
+*                  故三条同步打印路径在打印前都必须先过本判断。
+*    @author       Antimomy
+*    @date         2026/11/10 CHG-039 R-5 做法① 引入
+**************************************************************************
+*/
+static BaseType_t cmd_wrap_printer_busy(void)
+{
+    if (task_print_wrap_cursor_is_active() != 0U) {
+        return pdTRUE;
+    }
+    if ((g_print_queue != NULL)
+        && (uxQueueMessagesWaiting(g_print_queue) != 0U)) {
+        return pdTRUE;
+    }
+    return pdFALSE;
+}
+
+/*************************************************************************
+*    @brief        等打印端点空闲（CHG-039 R-5 做法①：忙则等待，超时回 BUSY）
+*    @param        None
+*    @retval       pdPASS 端点已空闲，可以整幅打印
+*    @retval       pdFAIL 等待超时，端点仍被占用
+*    @note         等待上限 50 × 10 ms = 500 ms，每轮喂狗。
+*                  **只等不排队**：等不到由调用方回 EXC_INTERNAL_BUSY，
+*                  不把本次打印塞进 g_print_queue（避免「假成功、事后乱打」）。
+*                  0x12 / 0x48 / 0x17 action=0x03 三条路径共用本函数，
+*                  保证门控行为只有一处实现。
+*                  **CHG-039 G4-R3 起兼管中止标志归属（P1-1 / P2-1）**：
+*                  进入时端点已空闲 → 清掉历史残留的中止标志（新的一次 = 重新开始）；
+*                  等待期间一旦发现中止标志已置位 → 立即 pdFAIL，不打印、
+*                  由调用方决定不启动电机。端点忙时绝不清标志，避免抹掉急停。
+*    @author       Antimomy
+*    @date         2026/11/10 CHG-039 R-5 做法① 引入
+*    @date         2026/11/11 CHG-039 G4-R3 补中止标志归属与急停优先判断
+**************************************************************************
+*/
+static BaseType_t cmd_wrap_wait_printer_idle(void)
+{
+    uint8_t wait_count;
+
+    /* CHG-039 G4-R3（用户裁定「每次继续/开始都是重新开始」/ P1-1 归属）：
+     * 若**进入时端点已空闲**，说明上一条打印已经结束，残留的中止标志
+     * （例如 0x12 remain=0 停电机时置的 1）属于历史，清零 —— 否则新的一幅
+     * 会「一行不打却回 ACK 成功」。
+     * 端点**仍在忙时不清**：此时标志可能是正在收手的作业或刚到的急停，
+     * 清掉就等于抹掉急停（P2-1）。 */
+    if (cmd_wrap_printer_busy() == pdFALSE) {
+        task_print_wrap_abort_set(0U);
+    }
+
+    for (wait_count = 0U; wait_count < 50U; wait_count++) {
+        if (cmd_wrap_printer_busy() == pdFALSE) {
+            /* 端点刚释放：等待期间到达的急停必须生效，不得当作残留抹掉（P2-1）。 */
+            if (task_print_wrap_abort_is_requested() != 0U) {
+                LOG_INFO("[WRAP-GATE] aborted while waiting printer idle");
+                return pdFAIL;
+            }
+            return pdPASS;
+        }
+        /* CHG-039 G4-R3 / P2-1：等待窗口最长 500 ms，期间到达的急停必须生效。
+         * 发现中止标志已置位即回 BUSY —— 不打印，由调用方决定不启动电机。 */
+        if (task_print_wrap_abort_is_requested() != 0U) {
+            LOG_INFO("[WRAP-GATE] aborted while waiting printer idle");
+            return pdFAIL;
+        }
+        vTaskDelay(pdMS_TO_TICKS(10U));
+        bsp_iwdg_feed();
+    }
+
+    /* 最后一轮等待期间端点可能刚好释放，故超时后再判一次。
+     * 同样先判急停：端点刚释放时到达的急停不得被当成「可以打印」。 */
+    if (cmd_wrap_printer_busy() != pdFALSE) {
+        return pdFAIL;
+    }
+    if (task_print_wrap_abort_is_requested() != 0U) {
+        LOG_INFO("[WRAP-GATE] aborted while waiting printer idle");
+        return pdFAIL;
+    }
+    return pdPASS;
+}
+
+/*************************************************************************
+*    @brief        废针包裹电机处理 — 还针操作：ZDT CH1 电机旋转
 *    @param        id           指令 ID（固定为 0x12）
 *    @param        type         类型 TP
 *    @param        seq          序列号 SS
-*    @param        content      数据区：[0x02][距离 2B 大端, 单位 0.01mm]
+*    @param        content      数据区：[action 1B][距离 2B 大端, 单位 0.01mm]
 *    @param        content_len  数据区长度（期望 >= 3）
 *    @param        resp_buf     回复帧输出缓冲区
 *    @param        resp_len     输出：回复帧长度
-*    @note         仅接受 action=0x01/0x02/0x03:
-*                  - action=0x01 或 0x02, remain>0 且电机未运行: 懒初始化 ZDT CH1 → 加载 Flash 配置
-*                    → 启动电机 → 队列 PRINT_JOB_FORMATTED_LOOP（对齐 0x17 action=0x04 格式化循环打印）
-*                    → 回复 ACK (启动)
-*                  - action=0x01 或 0x02, remain>0 且电机运行中: 清暂停标志
-*                    → 若循环已退出则重新队列, 回复 ACK (继续, 对齐 0x19 继续打印)
-*                  - action=0x03: printer_pause_set(1) 暂停循环打印（对齐 0x18 暂停打印）
-*                    → 停电机 → 回复 ACK (暂停)
-*                  - remain=0: g_print_loop_stop=1 让循环自行退出清理（对齐 0x17 action=0x00 停止）
-*                    → 停电机 → 回复完成帧 (停止)
+*    @note         remain=0: 停止电机 → 作废在途打印 → 回复完成帧
+*                  📌 2026-11-12 CHG-051 §3.8 + 用户裁定「03分支改成跟停止一样」：
+*                  action=0x03 **无论 remain 取值**都进入与 remain=0 完全相同的
+*                  停止逻辑；本函数同时是还针（0x12）的黑块模式进入点（B-5），
+*                  在真正启动电机前切 EXTI4→PD4，并在所有停机出口先回切 PE4。
+*                  remain>0 且电机已在运行: 同步补打一幅版面（不重启电机）→ 回复 ACK
+*                  remain>0 且电机空闲:   同步打印一整幅版面 → 启动电机 → 回复 ACK
+*                  CHG-039: 版面改为「实心黑块 → 中间空行 → 编号 → 尾空行」，
+*                  打印在电机启动之前完成，且不经 g_print_queue。
+*                  CHG-039 R-5 做法①: 两条打印分支在打印前都先等打印端点
+*                  空闲（最长 500 ms），等不到回 EXC_INTERNAL_BUSY 且不启动
+*                  电机，避免与在途 0x17/0x48 版面在 UART3 上交错（审核 P2-4）。
 *    @author       Antimomy
 *    @date         2026/06/02
 *    @date         2026/06/03 接入 modbus_zdt CH1 废针包裹电机驱动
 *    @date         2026/06/05 CHG-016: 适配 V1.1 正式版协议
 *    @date         2026/06/18 统一为 distance-update 语义, 移除分离的 start/stop
+*    @date         2026/11/10 CHG-039: 版面重排 + 先打印后开电机 + 不经队列
+*    @date         2026/11/10 CHG-039 R-5: 打印前补端点空闲门控（P2-4）
 **************************************************************************
 */
 static BaseType_t cmd_handler_waste_wrap(uint8_t id, uint8_t type, uint8_t seq,
@@ -702,7 +954,11 @@ static BaseType_t cmd_handler_waste_wrap(uint8_t id, uint8_t type, uint8_t seq,
 
     /* 参数校验: 需要 3 字节 [action][distance_H][distance_L]
      * action=0x01 启动, action=0x02 距离更新/继续/恢复,
-     * action=0x03 暂停（对齐 0x18 暂停打印语义） */
+     * ~~action=0x03 暂停（对齐 0x18 暂停打印语义）~~
+     * 📌 2026-11-12 用户裁定「03分支改成跟停止一样」：action=0x03 与 remain=0
+     *    等价 = 停止（旧注释的「暂停」从未被实现，以下各分支也从未读过
+     *    content[0]，故本次不改写 remain，只把 0x03 并入停止判据）。
+     * action 合法性校验只接受 0x01 / 0x02 / 0x03。 */
     if ((content == NULL) || (content_len < 3U)) {
 //        LOG_INFO("[WASTE_WRAP] FAIL: bad params");
         len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
@@ -722,19 +978,43 @@ static BaseType_t cmd_handler_waste_wrap(uint8_t id, uint8_t type, uint8_t seq,
     remain = ((uint16_t)content[1U] << 8U) | (uint16_t)content[2U];
 //    LOG_INFO("[WASTE_WRAP] DIST_UPDATE: remain=%u", (unsigned int)remain);
 
-    /* ---- action=0x03 或 remain=0: 暂停/停止 ---- */
+    /* ---- 停止分支: action=0x03 **或** remain=0 ----
+     * 📌 2026-11-12 用户裁定「03分支改成跟停止一样」：原判据仅 remain==0，
+     *    而 content[0] 在合法性校验之后不再参与任何分支，导致 IPC 发 0x03
+     *    + remain>0 时落进启动/补打分支（旧注释的「暂停」是空头承诺）。
+     *    此处只扩判据，**不改写 remain 的值**（保留原始取值，避免掩盖事实）。
+     *    ⚠️ action=0x03 + remain>0 若把正在卷的料直接停掉属预期语义（用户裁定）。 */
     if ((content[0U] == 0x03U) || (remain == 0U)) {
-        printer_pause_set(1U);
-        if (remain == 0U) {
-            g_print_loop_stop = 1U;
+        /* 懒初始化（MCU 重启后 g_cmd_zdt_wrap 归零，ch=CH0 会发错通道） */
+        if (g_zdt_wrap_initialized == 0U) {
+            (void)modbus_zdt_init(&g_cmd_zdt_wrap, MODBUS_ZDT_CH1,
+                                  MODBUS_ZDT_DEFAULT_ADDR);
+            g_zdt_wrap_initialized = 1U;
         }
-        /* 仅当电机曾被 CB2 的 0x12 启动过，才发 MODBUS 停止 */
-        if (g_cmd_zdt_wrap.state == MODBUS_ZDT_BUSY) {
+        /* CHG-051 §4.4 出口纪律 / PM 裁定 P3-5：**先回切 PE4，再发停止帧**。
+         * 还针侧没有黑块状态机（blk_state_machine_poll 只在自治任务里跑），
+         * 故本文件的停机出口必须自己回切。函数内部自带 g_exti4_owner==0 早退，
+         * 未进过 PD4 时不会误清真实的 PE4 限位沿，可无条件调用。 */
+        task_waste_black_monitor_stop();
+        bsp_exti_switch_to_pe4();
 #if !WASTE_WRAP_DIAG_BYPASS
-            modbus_zdt_waste_wrap_stop(&g_cmd_zdt_wrap);
-#endif
+        ret = modbus_zdt_waste_wrap_stop(&g_cmd_zdt_wrap);
+        if (ret != pdPASS) {
+            len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
+                                        EXC_INTERNAL_UNKNOWN, NULL, 0U);
+            if (len > 0U) { *resp_len = len; }
+            return pdFAIL;
         }
+#endif
         g_cmd_zdt_wrap.state = MODBUS_ZDT_IDLE;
+
+        /* 中止仍在队列中的作业，避免停止后又打印出半幅版面。
+         * CHG-039 R-2 起 0x48 不再从 RAM 端点续打，故此处不再保存端点。 */
+        task_print_wrap_abort_set(1U);
+        if (g_print_queue != NULL) {
+            (void)xQueueReset(g_print_queue);
+        }
+        printer_pause_set(0U);
 
         len = frame_build_complete(resp_buf, FRAME_BUF_SIZE, id, seq, NULL, 0U);
         if (len == 0U) { *resp_len = 0U; return pdFAIL; }
@@ -742,20 +1022,113 @@ static BaseType_t cmd_handler_waste_wrap(uint8_t id, uint8_t type, uint8_t seq,
         return pdPASS;
     }
 
-    /* ---- remain > 0: 完整启动（电机发送 + 循环打印） ---- */
+    /* ---- remain > 0: 启动（电机发送） ---- */
 
-    /* ---- 若电机已在运行，恢复循环打印 ---- */
+    /* ---- 电机已在运行：再同步打印一幅后纯 ACK（不重启电机） ---- */
     if (g_cmd_zdt_wrap.state == MODBUS_ZDT_BUSY) {
-        printer_pause_set(0U);
-        if (g_print_loop_active == 0U) {
-            print_job_t job;
-            job.cmd = PRINT_JOB_FORMATTED_LOOP;
-            (void)xQueueSend(g_print_queue, &job, 0U);
+        if (content_len >= 9U) {
+            uint16_t pw   = ((uint16_t)content[3U] << 8U) | content[4U];
+            uint16_t ph   = ((uint16_t)content[5U] << 8U) | content[6U];
+            uint8_t  seg  = content[7U];
+            uint8_t  dlen = content[8U];
+
+            /* CHG-039 R-5 做法①：先等端点空闲，避免与在途 0x17/0x48 版面
+             * 在 UART3 上交错（P2-4）。等不到回 BUSY，电机保持运行不变。
+             * 门控在 printer_pause_set(0) 之前：等待失败时不得清掉别的路径
+             * 正在生效的暂停请求。中止标志清理由门控入口统一完成（P1-1）。 */
+            if (cmd_wrap_wait_printer_idle() != pdPASS) {
+                LOG_INFO("[WASTE_WRAP] BUSY: printer endpoint occupied, skip patch print");
+                len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
+                                            EXC_INTERNAL_BUSY, NULL, 0U);
+                if (len > 0U) { *resp_len = len; }
+                return pdFAIL;
+            }
+
+            printer_pause_set(0U);
+
+            if (cmd_wrap_print_once(pw, ph, seg, dlen, content, content_len) != pdPASS) {
+                LOG_INFO("[WASTE_WRAP] BUSY: print params invalid (%ux%u seg=%u dlen=%u)",
+                         (unsigned int)pw, (unsigned int)ph,
+                         (unsigned int)seg, (unsigned int)dlen);
+                len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
+                                            EXC_INTERNAL_PARAM, NULL, 0U);
+                if (len > 0U) { *resp_len = len; }
+                return pdFAIL;
+            }
+        }
+        /* CHG-039 G4-R3 / P2-3：打印期间被急停中止时不得回 ACK 成功 ——
+         * 与主路径（下方 cmd_wrap_print_once 之后）同口径回 EXC_INTERNAL_BUSY。
+         * 本分支不发电机命令，故无需额外处理电机状态。 */
+        if (task_print_wrap_abort_is_requested() != 0U) {
+            LOG_INFO("[WASTE_WRAP] ABORTED by emergency stop, patch print discarded");
+            len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
+                                        EXC_INTERNAL_BUSY, NULL, 0U);
+            if (len > 0U) { *resp_len = len; }
+            return pdFAIL;
         }
         len = frame_build_ack(resp_buf, FRAME_BUF_SIZE, id, seq);
         if (len == 0U) { *resp_len = 0U; return pdFAIL; }
         *resp_len = len;
         return pdPASS;
+    }
+
+    /* === CHG-039：先同步打印一整幅版面，再启动卷纸电机 === */
+    {
+        uint16_t pw   = 384U;   /* 默认全宽 */
+        uint16_t ph   = 64U;    /* 默认 8mm */
+        uint8_t  seg  = 1U;     /* 默认 1 段 */
+        uint8_t  dlen = 0U;     /* 默认 Flash 读编号 */
+
+        /* 若 IPC 显式传入打印参数，则覆盖默认值 */
+        if (content_len >= 9U) {
+            pw   = ((uint16_t)content[3U] << 8U) | content[4U];
+            ph   = ((uint16_t)content[5U] << 8U) | content[6U];
+            seg  = content[7U];
+            dlen = content[8U];
+        }
+
+        /* CHG-039 R-5 做法①：先等打印端点空闲再整幅打印（P2-4）。
+         * 等不到回 BUSY 且**不启动电机** —— 与「参数非法不启动电机」同一策略：
+         * 没打出来就不该继续走动送针，否则会出现「纸上空白但料已送出」。
+         * 注意：门控放在 printer_pause_set(0) 之前 ——
+         * 等待失败时不能顺手清掉别的路径正在生效的暂停请求。
+         * 中止标志的清理由 cmd_wrap_wait_printer_idle() 入口统一完成
+         * （CHG-039 G4-R3 / P1-1），此处不再清，避免抹掉刚到的急停（P2-1）。 */
+        if (cmd_wrap_wait_printer_idle() != pdPASS) {
+            LOG_INFO("[WASTE_WRAP] BUSY: printer endpoint occupied, motor not started");
+            len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
+                                        EXC_INTERNAL_BUSY, NULL, 0U);
+            if (len > 0U) { *resp_len = len; }
+            return pdFAIL;
+        }
+
+        printer_pause_set(0U);
+        task_print_wrap_cursor_reset();
+
+        if (cmd_wrap_print_once(pw, ph, seg, dlen, content, content_len) != pdPASS) {
+            /* 打印参数非法：不启动电机，直接回报参数异常 */
+            LOG_INFO("[WASTE_WRAP] FAIL: print params invalid (%ux%u seg=%u dlen=%u)",
+                     (unsigned int)pw, (unsigned int)ph,
+                     (unsigned int)seg, (unsigned int)dlen);
+            len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
+                                        EXC_INTERNAL_PARAM, NULL, 0U);
+            if (len > 0U) { *resp_len = len; }
+            return pdFAIL;
+        }
+
+        /* CHG-039 R-3：整幅打印期间收到 0xF0 急停（task_rs485 就地置中止标志），
+         * 版面已作废。此时**不再启动卷纸电机** —— 急停语义是「就地停」，
+         * 不能在急停后又把电机转起来；回可重试的 BUSY，下一次重新整幅打印。 */
+        if (task_print_wrap_abort_is_requested() != 0U) {
+            LOG_INFO("[WASTE_WRAP] ABORTED by emergency stop, motor not started");
+            len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
+                                        EXC_INTERNAL_BUSY, NULL, 0U);
+            if (len > 0U) { *resp_len = len; }
+            return pdFAIL;
+        }
+
+        LOG_INFO("[WASTE_WRAP] print done: %ux%u seg=%u, then start motor",
+                 (unsigned int)pw, (unsigned int)ph, (unsigned int)seg);
     }
 
 #if !WASTE_WRAP_DIAG_BYPASS
@@ -780,55 +1153,114 @@ static BaseType_t cmd_handler_waste_wrap(uint8_t id, uint8_t type, uint8_t seq,
     modbus_zdt_diag_scan_addr();
 #endif
 
-    /* ---- 电机参数 ---- */
-    {
-        uint16_t base_speed;
-        uint16_t base_current;
-        uint32_t cumulative_rev;
-        uint16_t actual_speed;
-        uint16_t actual_current;
+    /* ---- 电机参数 (实际速度和电流需游出作用域供 L3 恢复使用) ---- */
+    uint16_t base_speed;
+    uint16_t base_current;
+    uint32_t cumulative_rev;
+    uint16_t actual_speed;
+    uint16_t actual_current;
 
-        motor_config_load(&base_speed, &base_current, &cumulative_rev);
+    motor_config_load(&base_speed, &base_current, &cumulative_rev);
 
 #if MODBUS_ZDT_WASTE_WRAP_SPEED != 0U
-        actual_speed = MODBUS_ZDT_WASTE_WRAP_SPEED;
-        (void)cumulative_rev;
+    actual_speed = MODBUS_ZDT_WASTE_WRAP_SPEED;
+    (void)cumulative_rev;
 #else
-        actual_speed = motor_config_calc_speed(base_speed, cumulative_rev);
+    actual_speed = motor_config_calc_speed(base_speed, cumulative_rev);
 #endif
 
 #if MODBUS_ZDT_WASTE_WRAP_CURRENT != 0U
-        actual_current = MODBUS_ZDT_WASTE_WRAP_CURRENT;
+    actual_current = MODBUS_ZDT_WASTE_WRAP_CURRENT;
 #else
-        actual_current = motor_config_calc_current(base_current, cumulative_rev);
+    actual_current = motor_config_calc_current(base_current, cumulative_rev);
 #endif
 
-//        LOG_INFO("[WASTE_WRAP] motor: speed=%u.%uRPM current=%umA",
-//                 (unsigned int)(actual_speed / 10U), (unsigned int)(actual_speed % 10U),
-//                 (unsigned int)actual_current);
+    if (modbus_zdt_set_speed(&g_cmd_zdt_wrap, actual_speed) != pdPASS) {
+//        LOG_INFO("[WASTE_WRAP] WARN: set_speed failed");
+    }
+    if (modbus_zdt_set_max_current(&g_cmd_zdt_wrap, actual_current) != pdPASS) {
+//        LOG_INFO("[WASTE_WRAP] WARN: set_max_current failed");
+    }
+    if (modbus_zdt_set_accel(&g_cmd_zdt_wrap, MODBUS_ZDT_WASTE_WRAP_ACCEL) != pdPASS) {
+//        LOG_INFO("[WASTE_WRAP] WARN: set_accel failed");
+    }
 
-        if (modbus_zdt_set_speed(&g_cmd_zdt_wrap, actual_speed) != pdPASS) {
-//            LOG_INFO("[WASTE_WRAP] WARN: set_speed failed");
-        }
-        if (modbus_zdt_set_max_current(&g_cmd_zdt_wrap, actual_current) != pdPASS) {
-//            LOG_INFO("[WASTE_WRAP] WARN: set_max_current failed");
-        }
-        if (modbus_zdt_set_accel(&g_cmd_zdt_wrap, MODBUS_ZDT_WASTE_WRAP_ACCEL) != pdPASS) {
-//            LOG_INFO("[WASTE_WRAP] WARN: set_accel failed");
+    /* CHG-051 §3.8 B-5 还针入口：真正启动电机之前把 EXTI4 端口源切到 PD4。
+     * 🔴 位置纪律：必须在**所有拒绝分支之后**（参数校验、端点门控、打印参数
+     * 非法、打印期间急停中止均已在上面 return），否则拒绝路径会把 PE4 限位 1
+     * 降级而本次根本没有启动电机 —— 与领针 blk_arm() 放在
+     * task_autonomous_start() 末尾同一纪律。
+     * 补打分支（BUSY）与停止分支均不经过此处，均不切 PD4。 */
+    /* ---- 启动废针包裹电机 (MODBUS 速度模式 + 力矩控制) [L1+L3 保底重试] ---- */
+    LOG_INFO("[WASTE_WRAP] motor start...");
+
+    ret = modbus_zdt_waste_wrap_start(&g_cmd_zdt_wrap);
+    if (ret != pdPASS) {
+        uint8_t l1_retry;
+
+        LOG_INFO("[WASTE_WRAP] L1 retry #1 failed");
+
+        /* L1: 简单重试, 最多 3 次, 间隔 100ms */
+        for (l1_retry = 0U; l1_retry < 3U; l1_retry++) {
+            vTaskDelay(pdMS_TO_TICKS(100U));
+            ret = modbus_zdt_waste_wrap_start(&g_cmd_zdt_wrap);
+            if (ret == pdPASS) {
+                LOG_INFO("[WASTE_WRAP] L1 retry #%u OK",
+                         (unsigned int)(l1_retry + 2U));
+                break;
+            }
+            LOG_INFO("[WASTE_WRAP] L1 retry #%u failed",
+                     (unsigned int)(l1_retry + 2U));
         }
     }
 
-    /* ---- 启动废针包裹电机 (MODBUS 速度模式 + 力矩控制) ---- */
-    LOG_INFO("[WASTE_WRAP] motor start...");
-    ret = modbus_zdt_waste_wrap_start(&g_cmd_zdt_wrap);
     if (ret != pdPASS) {
-        LOG_INFO("[WASTE_WRAP] FAIL: motor start failed");
+        /* L3: 3 次 L1 重试均失败, 执行故障复位 + 重新初始化 */
+        LOG_INFO("[WASTE_WRAP] L1 exhausted, L3 recovery...");
+
+        /* L3-1: 急停清除驱动器故障状态 */
+        modbus_zdt_emergency_stop(&g_cmd_zdt_wrap);
+        vTaskDelay(pdMS_TO_TICKS(50U));
+
+        /* L3-2: 失能再使能 CH1, 复位驱动器内部状态 */
+        modbus_zdt_disable_ch1(&g_cmd_zdt_wrap);
+        vTaskDelay(pdMS_TO_TICKS(50U));
+        modbus_zdt_enable_ch1(&g_cmd_zdt_wrap);
+        vTaskDelay(pdMS_TO_TICKS(50U));
+
+        /* L3-3: 重新初始化 MODBUS 上下文 */
+        g_zdt_wrap_initialized = 0U;
+        ret = modbus_zdt_init(&g_cmd_zdt_wrap, MODBUS_ZDT_CH1,
+                              MODBUS_ZDT_DEFAULT_ADDR);
+        if (ret == pdPASS) {
+            g_zdt_wrap_initialized = 1U;
+
+            /* 重新设置电机参数 (modbus_zdt_init 已重置结构体字段为默认值) */
+            (void)modbus_zdt_set_speed(&g_cmd_zdt_wrap, actual_speed);
+            (void)modbus_zdt_set_max_current(&g_cmd_zdt_wrap, actual_current);
+            (void)modbus_zdt_set_accel(&g_cmd_zdt_wrap, MODBUS_ZDT_WASTE_WRAP_ACCEL);
+
+            vTaskDelay(pdMS_TO_TICKS(100U));
+            ret = modbus_zdt_waste_wrap_start(&g_cmd_zdt_wrap);
+            if (ret == pdPASS) {
+                LOG_INFO("[WASTE_WRAP] L3 recovery OK");
+            }
+        }
+    }
+
+    if (ret != pdPASS) {
+        /* 全部恢复尝试失败, 返回异常 */
+        LOG_INFO("[WASTE_WRAP] FAIL: motor start failed after L1+L3 recovery");
+        /* CHG-051 §4.4：本次已切 PD4 但电机没转起来，属于「不会再有黑块出口」
+         * 的停机路径 —— 必须在此回切 PE4，否则 PE4 限位 1 会一直降级。
+         * L3 内的紧急停止也已停过 CH1，此处无需再发停止帧。 */
+        task_waste_black_monitor_stop();
+        bsp_exti_switch_to_pe4();
         len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
                                     EXC_INTERNAL_BUSY, NULL, 0U);
         if (len > 0U) { *resp_len = len; }
         return pdFAIL;
     }
-//    LOG_INFO("[WASTE_WRAP] motor start OK");
 #else
     /* ---- 诊断旁路：跳过 MODBUS 通信，手动标记 BUSY ---- */
 //    LOG_INFO("[WASTE_WRAP] DIAG: skip MODBUS, set state=BUSY");
@@ -836,53 +1268,101 @@ static BaseType_t cmd_handler_waste_wrap(uint8_t id, uint8_t type, uint8_t seq,
     g_cmd_zdt_wrap.state = MODBUS_ZDT_BUSY;
 #endif
 
+    /* 0x12 还针电机确认启动后，才进入 PD4 黑块监测；领针任务不再启动该状态机。 */
+    /* 黑块检测状态机暂时停用：还针仅启动废针电机，不进入 PD4 黑块停车流程。 */
+    /* task_waste_black_monitor_start(); */
+
     /* 注册异步通知追踪 (安全兜底: 正常由距离=0 停止, 异步通知仅故障时触发) */
     motor_ctrl_set_zdt1_pending(id, seq);
 
-    /* ---- 启动循环打印 ---- */
-    g_print_loop_stop = 0U;
-    printer_pause_set(0U);
-    {
-        print_job_t job;
-
-        if (g_print_queue == NULL) {
-//            LOG_INFO("[WASTE_WRAP] FAIL: print queue not initialized");
-            len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
-                                        EXC_INTERNAL_UNKNOWN, NULL, 0U);
-            if (len > 0U) { *resp_len = len; }
-            return pdFAIL;
-        }
-        if (uxQueueSpacesAvailable(g_print_queue) == 0U) {
-//            LOG_INFO("[WASTE_WRAP] FAIL: print queue full");
-            len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
-                                        EXC_INTERNAL_BUSY, NULL, 0U);
-            if (len > 0U) { *resp_len = len; }
-            return pdFAIL;
-        }
-
-        job.cmd = PRINT_JOB_FORMATTED_LOOP;
-        if (xQueueSend(g_print_queue, &job, 0U) != pdPASS) {
-//            LOG_INFO("[WASTE_WRAP] FAIL: queue send failed");
-            len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
-                                        EXC_INTERNAL_BUSY, NULL, 0U);
-            if (len > 0U) { *resp_len = len; }
-            return pdFAIL;
-        }
-//        LOG_INFO("[WASTE_WRAP] loop print started");
-    }
-
-    /* 回复 ACK (启动确认) */
+    /* CHG-039：打印已在电机启动之前同步完成，此处只回 ACK。 */
     len = frame_build_ack(resp_buf, FRAME_BUF_SIZE, id, seq);
     if (len == 0U) { *resp_len = 0U; return pdFAIL; }
     *resp_len = len;
-//    LOG_INFO("[WASTE_WRAP] EXIT: START ACK sent");
+
+    return pdPASS;
+}
+
+/* ======== 0x1F 包针打印周期补全 (控制, 同步打印型) ======== */
+/*************************************************************************
+*    @brief        0x48 包针打印补打 — CHG-039 R-2：取消断点续打，改直接打印
+*    @param        见 cmd_dispatch 统一签名
+*    @retval       pdPASS 已同步打印并回 ACK
+*    @retval       pdFAIL 端点忙 / 参数异常，回异常帧
+*    @note         用户裁定（CHG-039 R-2）：保留 0x48 指令 ID，但不再做
+*                  stage/row 断点续打，也不再经 g_print_queue；
+*                  改为在协议任务上下文同步打印**整幅新版面**
+*                  （实心黑块 → 中间空行 → 编号 → 尾空行），
+*                  版面参数沿用 0x12 缓存的 s_wrap_print_*。
+*                  代价（与 0x12 相同）：打印期间 task_protocol 被占用。
+*    @author       Antimomy
+*    @date         2026/11/10 CHG-039 R-2 改写
+**************************************************************************
+*/
+static BaseType_t cmd_handler_wrap_print_cycle(uint8_t id, uint8_t type, uint8_t seq,
+                                               const uint8_t *content, uint8_t content_len,
+                                               uint8_t *resp_buf, uint16_t *resp_len)
+{
+    uint8_t number[32];
+    uint8_t k;
+    uint16_t len;
+
+    (void)type;
+    (void)content;
+    (void)content_len;
+
+    if (g_print_queue == NULL) {
+        len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
+                                    EXC_INTERNAL_PARAM, NULL, 0U);
+        if (len > 0U) { *resp_len = len; }
+        return pdFAIL;
+    }
+
+    /* 同步打印没有作业级互斥，这里做端点空闲等待：
+     * 若有在途 0x17 队列作业或光栅行正在输出，等其退出再整幅打印，
+     * 避免两条路径同时往 UART3 写导致版面撕裂（CHG-039 审核 P2-4）。
+     * 实现统一到 cmd_wrap_wait_printer_idle()，与 0x12 / 0x17 共用。 */
+    if (cmd_wrap_wait_printer_idle() != pdPASS) {
+        len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
+                                    EXC_INTERNAL_BUSY, NULL, 0U);
+        if (len > 0U) { *resp_len = len; }
+        return pdFAIL;
+    }
+
+    /* 版面参数：沿用在 0x12 缓存的值（未收到 0x12 时为模块默认值）。 */
+    for (k = 0U; k < s_wrap_print_number_len; k++) {
+        number[k] = s_wrap_print_number[k];
+    }
+
+    /* 门控返回 pdPASS 即意味着「端点空闲且此刻没有中止标志」，
+     * 中止标志的清零已由 cmd_wrap_wait_printer_idle() 完成（G4-R3 / P1-1）。 */
+    printer_pause_set(0U);
+
+    task_print_wrap_layout(s_wrap_print_width, s_wrap_print_height,
+                           s_wrap_print_segments, number,
+                           s_wrap_print_number_len);
+
+    /* CHG-039 G4-R3 / P2-3：打印期间被急停中止时，版面已作废。
+     * 不得回 ACK 成功 —— 否则上位机无法区分「打完」与「被打断」。
+     * 与 0x12 的处置一致：回可重试的 EXC_INTERNAL_BUSY。 */
+    if (task_print_wrap_abort_is_requested() != 0U) {
+        LOG_INFO("[PRINTER-INDEP] ABORTED by emergency stop, wrap number not printed");
+        len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
+                                    EXC_INTERNAL_BUSY, NULL, 0U);
+        if (len > 0U) { *resp_len = len; }
+        return pdFAIL;
+    }
+
+    len = frame_build_ack(resp_buf, FRAME_BUF_SIZE, id, seq);
+    if (len == 0U) { *resp_len = 0U; return pdFAIL; }
+    *resp_len = len;
     return pdPASS;
 }
 
 /* ======== 0x12 废针包裹电机（还针操作）状态查询 (查询, 即时型) ======== */
 
 /*************************************************************************
-*    @brief        废针包裹电机状态查询 - 返回电机运行状态、打印循环状态和故障标志
+*    @brief        废针包裹电机状态查询 - 返回电机运行状态和故障标志
 *    @param        id           指令 ID（固定为 0x12）
 *    @param        type         类型 TP
 *    @param        seq          序列号 SS
@@ -892,8 +1372,8 @@ static BaseType_t cmd_handler_waste_wrap(uint8_t id, uint8_t type, uint8_t seq,
 *    @param        resp_len     输出：回复帧长度
 *    @note         查询响应数据区 3 字节：
 *                  [0] 电机运行状态: 0x00=空闲, 0x01=运行中
-*                  [1] 打印循环状态: 0x00=无循环, 0x01=循环运行中, 0x02=暂停中
-*                  [2] 故障标志:     0x00=正常, 0x01=MODBUS通信故障, 0x02=打印机故障
+*                  [1] 保留:       0x00（原打印循环状态，QR/格式化循环已移除）
+*                  [2] 故障标志:     0x00=正常, 0x01=MODBUS通信故障
 *                  即时型命令：直接回复完成帧。
 *    @author       Antimomy
 *    @date         2026/06/24
@@ -917,14 +1397,8 @@ static BaseType_t cmd_handler_waste_wrap_query(uint8_t id, uint8_t type, uint8_t
         status_data[0U] = 0x00U;  /* 空闲（含 IDLE / DONE / FAULT 均视为空闲） */
     }
 
-    /* ---- 字节 1: 打印循环状态 ---- */
-    if (g_print_loop_active == 0U) {
-        status_data[1U] = 0x00U;  /* 无循环 */
-    } else if (printer_pause_get() != 0U) {
-        status_data[1U] = 0x02U;  /* 暂停中 */
-    } else {
-        status_data[1U] = 0x01U;  /* 循环运行中 */
-    }
+    /* ---- 字节 1: 打印状态（QR/格式化循环已移除，始终无循环） ---- */
+    status_data[1U] = 0x00U;  /* 无循环 */
 
     /* ---- 字节 2: 故障标志 ---- */
     if (g_cmd_zdt_wrap.state == MODBUS_ZDT_FAULT) {
@@ -963,7 +1437,6 @@ static BaseType_t cmd_handler_vib_motor(uint8_t id, uint8_t type, uint8_t seq,
     uint16_t   duration_ms;
     uint16_t   len;
     BaseType_t ret;
-    uint8_t    result_data[1U];
 
     (void)type;
 
@@ -984,39 +1457,36 @@ static BaseType_t cmd_handler_vib_motor(uint8_t id, uint8_t type, uint8_t seq,
 //    LOG_INFO("[VIB-MOTOR] Handler: duration_ms=%u", duration_ms);
 
     if (duration_ms > 0U) {
-        /* 启动震动电机（自定义时长） */
-//        LOG_INFO("[VIB-MOTOR] Handler: action=START, calling motor_ctrl_start_vib(id=0x%02X, duration=%u)", id, duration_ms);
+        /* 启动震动电机（异步：ACK 后等跑完再上报 COMPLETE） */
         ret = motor_ctrl_start_vib(id, duration_ms);
         if (ret != pdPASS) {
-//            LOG_INFO("[VIB-MOTOR] Handler FAIL: motor_ctrl_start_vib returned FAIL");
             len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
                                         EXC_INTERNAL_BUSY, NULL, 0U);
             if (len > 0U) { *resp_len = len; }
             return pdFAIL;
         }
-//        LOG_INFO("[VIB-MOTOR] Handler: motor_ctrl_start_vib SUCCESS");
+        /* 注册异步通知：motor_ctrl 巡检到 DONE 时自动发送 COMPLETE */
+        motor_ctrl_set_vib_pending(id, seq);
+        /* 异步型: 先回复 ACK */
+        len = frame_build_ack(resp_buf, FRAME_BUF_SIZE, id, seq);
+        if (len == 0U) { *resp_len = 0U; return pdFAIL; }
+        *resp_len = len;
+        return pdPASS;
     } else {
         /* duration_ms=0 表示停止 */
-//        LOG_INFO("[VIB-MOTOR] Handler: action=STOP (duration=0), calling motor_ctrl_stop_vib");
         ret = motor_ctrl_stop_vib();
         if (ret != pdPASS) {
-//            LOG_INFO("[VIB-MOTOR] Handler FAIL: motor_ctrl_stop_vib returned FAIL");
             len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
                                         EXC_INTERNAL_BUSY, NULL, 0U);
             if (len > 0U) { *resp_len = len; }
             return pdFAIL;
         }
-//        LOG_INFO("[VIB-MOTOR] Handler: motor_ctrl_stop_vib SUCCESS");
+        /* 即时型: 停止成功直接回复完成帧 */
+        len = frame_build_ack(resp_buf, FRAME_BUF_SIZE, id, seq);
+        if (len == 0U) { *resp_len = 0U; return pdFAIL; }
+        *resp_len = len;
+        return pdPASS;
     }
-
-    /* 即时型: 回复完成帧 */
-//    LOG_INFO("[VIB-MOTOR] Handler: building complete frame, result=SUCCESS");
-    result_data[0] = RESULT_SUCCESS;
-    len = frame_build_complete(resp_buf, FRAME_BUF_SIZE, id, seq,
-                               result_data, 1U);
-    if (len == 0U) { *resp_len = 0U; return pdFAIL; }
-    *resp_len = len;
-    return pdPASS;
 }
 
 /* ======== 0x13 震动电机状态查询 (查询, 即时型) ======== */
@@ -1098,7 +1568,6 @@ static BaseType_t cmd_handler_pos_motor(uint8_t id, uint8_t type, uint8_t seq,
     uint8_t    action;
     uint16_t   len;
     BaseType_t ret;
-    uint8_t    result_data[1U];
 
     (void)type;
 
@@ -1138,10 +1607,8 @@ static BaseType_t cmd_handler_pos_motor(uint8_t id, uint8_t type, uint8_t seq,
         return pdFAIL;
     }
 
-    /* 即时型: 回复完成帧 */
-    result_data[0] = RESULT_SUCCESS;
-    len = frame_build_complete(resp_buf, FRAME_BUF_SIZE, id, seq,
-                               result_data, 1U);
+    /* 异步型: 回复 ACK，完成由 motor_ctrl_check_and_notify 上报 */
+    len = frame_build_ack(resp_buf, FRAME_BUF_SIZE, id, seq);
     if (len == 0U) { *resp_len = 0U; return pdFAIL; }
     *resp_len = len;
     return pdPASS;
@@ -1214,22 +1681,19 @@ static BaseType_t cmd_handler_pos_motor_query(uint8_t id, uint8_t type, uint8_t 
 
 /* ======== 0x15 设置吐纸打印编号序号 (控制) ======== */
 
-/** 0x15 协议异常码: 格式错误 */
-#define EXC_PRINT_FORMAT_ERR  0x10U
-
 /*************************************************************************
 *    @brief        设置吐纸打印编号序号处理
 *    @param        id           指令 ID（固定为 0x15）
 *    @param        type         类型 TP
 *    @param        seq          序列号 SS
-*    @param        content      数据区：[字母段 4B][数字段 6B] 共 10B ASCII
-*    @param        content_len  数据区长度（期望 >= 10）
+*    @param        content      数据区：[字母段 4B][数字段 4B] 共 8B ASCII
+*    @param        content_len  数据区长度（期望 >= 8）
 *    @param        resp_buf     回复帧输出缓冲区
 *    @param        resp_len     输出：回复帧长度
 *    @retval       pdPASS 命令执行成功, pdFAIL 格式错误或保存失败
-*    @note         将包裹编号（4字母+6数字）保存到 CB2 Flash，掉电不丢。
+*    @note         将包裹编号（4字母+4数字）保存到 CB2 Flash，掉电不丢。
 *                  字母 A-Z/a-z, 数字 0-9。
-*                  格式错误回复异常码 0x10，保存失败回复异常码 0x1A。
+*                  格式错误回复异常码 0x2E (E037, 原 0x10)，保存失败回复异常码 0x1A (E026)。
 *    @author       Antimomy
 *    @date         2026/06/02
 *    @date         2026/06/05 完整实现：Flash 存储、格式校验、异常码上报
@@ -1245,10 +1709,10 @@ static BaseType_t cmd_handler_set_print_code(uint8_t id, uint8_t type, uint8_t s
 
     (void)type;
 
-    /* 参数校验：至少需要 10 字节 */
-    if ((content == NULL) || (content_len < 10U)) {
+    /* 参数校验：至少需要 8 字节 */
+    if ((content == NULL) || (content_len < 8U)) {
         len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
-                                    EXC_PRINT_FORMAT_ERR, NULL, 0U);
+                                    EXC_DATA_FORMAT_ERR, NULL, 0U);
         if (len > 0U) { *resp_len = len; }
         return pdFAIL;
     }
@@ -1258,17 +1722,17 @@ static BaseType_t cmd_handler_set_print_code(uint8_t id, uint8_t type, uint8_t s
         uint8_t c = content[i];
         if (!(((c >= 'A') && (c <= 'Z')) || ((c >= 'a') && (c <= 'z')))) {
             len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
-                                        EXC_PRINT_FORMAT_ERR, NULL, 0U);
+                                        EXC_DATA_FORMAT_ERR, NULL, 0U);
             if (len > 0U) { *resp_len = len; }
             return pdFAIL;
         }
     }
 
-    /* 校验数字段：content[4..9] 必须是 0-9 */
+    /* 校验数字段：content[4..7] 必须是 0-9 */
     for (i = PRINT_CODE_ALPHA_LEN; i < PRINT_CODE_LEN; i++) {
         if ((content[i] < '0') || (content[i] > '9')) {
             len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
-                                        EXC_PRINT_FORMAT_ERR, NULL, 0U);
+                                        EXC_DATA_FORMAT_ERR, NULL, 0U);
             if (len > 0U) { *resp_len = len; }
             return pdFAIL;
         }
@@ -1324,7 +1788,6 @@ static BaseType_t cmd_handler_needle_dispense_ctrl(uint8_t id, uint8_t type, uin
         return pdFAIL;
     }
 
-    box_num = content[0U];
     if (content_len >= 4U) {
         /* DL>=4: [box][reserved][count_H][count_L] */
         needle_count = ((uint16_t)content[2U] << 8) | (uint16_t)content[3U];
@@ -1341,15 +1804,95 @@ static BaseType_t cmd_handler_needle_dispense_ctrl(uint8_t id, uint8_t type, uin
         return pdFAIL;
     }
 
-    /* 校验针盒编号: 0-31 (0-based, 0=零位/回零) */
-    if (box_num >= MODBUS_ZDT_BOX_COUNT) {
+    /* 校验针盒编号: 协议 1-based 1~34(1=零位/1 号盒), 0x00 为兼容回零别名;
+     * 0x23(35) 及以上拒绝 (MODBUS_ZDT_BOX_COUNT=34, BLK-036) */
+    if (content[0U] > MODBUS_ZDT_BOX_COUNT) {
         len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
                                     EXC_INTERNAL_PARAM, NULL, 0U);
         if (len > 0U) { *resp_len = len; }
         return pdFAIL;
     }
 
+    /* 协议 1-based → 内部 0-based */
+    box_num = (content[0U] == 0U) ? 0U : (uint8_t)(content[0U] - 1U);
+
     /* 启动领针自治流程: ZDT定位→POS锁紧→振动→拨杆→落针检测→POS释放 */
+    if (task_autonomous_start(id, seq, (uint16_t)box_num, needle_count) != pdPASS) {
+        len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
+                                    EXC_INTERNAL_BUSY, NULL, 0U);
+        if (len > 0U) { *resp_len = len; }
+        return pdFAIL;
+    }
+
+    /* 异步型: 回复 ACK */
+    len = frame_build_ack(resp_buf, FRAME_BUF_SIZE, id, seq);
+    if (len == 0U) { *resp_len = 0U; return pdFAIL; }
+    *resp_len = len;
+    return pdPASS;
+}
+
+/* ======== 0x55 出针老化命令 (跳过落针检测) ======== */
+
+/*************************************************************************
+*    @brief        出针老化控制处理（跳过落针检测）
+*    @param        id           指令 ID（固定为 0x55）
+*    @param        type         类型 TP
+*    @param        seq          序列号 SS
+*    @param        content      数据区：[针盒编号 1B][出针数量 2B 大端]
+*    @param        content_len  数据区长度（期望 >= 3）
+*    @param        resp_buf     回复帧输出缓冲区
+*    @param        resp_len     输出：回复帧长度
+*    @note         与 0x16 的区别：跳过 NEEDLE_DETECT 阶段，
+*                  JOY_RUN 完成后直接进 POS_RELEASE。
+*                  老化模式下建议出针数量为 1。
+*    @author       Antimomy
+*    @date         2026/07/01
+**************************************************************************
+*/
+static BaseType_t cmd_handler_needle_aging(uint8_t id, uint8_t type, uint8_t seq,
+                                            const uint8_t *content, uint8_t content_len,
+                                            uint8_t *resp_buf, uint16_t *resp_len)
+{
+    uint8_t  box_num;
+    uint16_t needle_count;
+    uint16_t len;
+
+    (void)type;
+
+    /* 参数校验: 至少需要 3 字节 [针盒编号 1B][出针数量 2B 大端] */
+    if ((content == NULL) || (content_len < 3U)) {
+        len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
+                                    EXC_INTERNAL_PARAM, NULL, 0U);
+        if (len > 0U) { *resp_len = len; }
+        return pdFAIL;
+    }
+
+    if (content_len >= 4U) {
+        /* DL>=4: [box][reserved][count_H][count_L] */
+        needle_count = ((uint16_t)content[2U] << 8) | (uint16_t)content[3U];
+    } else {
+        /* DL=3:  [box][count_H][count_L] */
+        needle_count = ((uint16_t)content[1U] << 8) | (uint16_t)content[2U];
+    }
+
+    /* 校验针盒编号: 协议 1-based 1~34(1=零位/1 号盒), 0x00 为兼容回零别名;
+     * 0x23(35) 及以上拒绝 (MODBUS_ZDT_BOX_COUNT=34, BLK-036) */
+    if (content[0U] > MODBUS_ZDT_BOX_COUNT) {
+        len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
+                                    EXC_INTERNAL_PARAM, NULL, 0U);
+        if (len > 0U) { *resp_len = len; }
+        return pdFAIL;
+    }
+
+    /* 协议 1-based → 内部 0-based */
+    box_num = (content[0U] == 0U) ? 0U : (uint8_t)(content[0U] - 1U);
+
+    /* 老化模式: count=0 表示只跑电机流程不计数 */
+    if (needle_count == 0U) {
+        needle_count = 1U;
+    }
+
+    /* 启动领针自治流程，内部根据 g_active_cmd_id==0x55 自动跳过落针检测 */
     if (task_autonomous_start(id, seq, (uint16_t)box_num, needle_count) != pdPASS) {
         len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
                                     EXC_INTERNAL_BUSY, NULL, 0U);
@@ -1388,21 +1931,27 @@ static BaseType_t cmd_handler_needle_dispense_query(uint8_t id, uint8_t type, ui
     status_data[0U] = is_busy;
 
     if (is_busy == 0x00U) {
-        /* 空闲：其余字段填 0 */
-        status_data[1U] = 0x00U;  /* 阶段=IDLE */
-        status_data[2U] = 0x00U;  /* 针盒=0 */
-        status_data[3U] = 0x00U;  /* 已完成计数高字节=0 */
-        status_data[4U] = 0x00U;  /* 已完成计数低字节=0 */
-        status_data[5U] = 0x00U;  /* 错误阶段=0 */
+        /* 空闲：其余字段填实际状态 */
+        status_data[1U] = 0x00U;               /* 阶段=IDLE */
+        /* [2] 当前针盒: 协议 1-based 1~35, 0xFF=未校准 */
+        {
+            uint8_t cur = modbus_zdt_get_current_box();
+            status_data[2U] = (cur == 0xFFU) ? 0xFFU : (uint8_t)(cur + 1U);
+        }
+        status_data[3U] = 0x00U;               /* 已完成计数高字节=0 */
+        status_data[4U] = 0x00U;               /* 已完成计数低字节=0 */
+        status_data[5U] = modbus_zdt_is_calibrated();   /* 校准标志: 0=未校准, 1=已校准 */
     } else {
-        uint8_t  target_box = task_autonomous_get_target_box();
-        uint16_t done       = task_autonomous_get_needle_done();
+        uint16_t done = task_autonomous_get_needle_done();
 
         /* [1] 当前阶段 (0=IDLE...10=ERROR) */
         status_data[1U] = stage;
 
-        /* [2] 目标针盒 (0-19) */
-        status_data[2U] = target_box;
+        /* [2] 当前针盒 (协议 1-based 1~35, 0xFF=未校准) */
+        {
+            uint8_t cur = modbus_zdt_get_current_box();
+            status_data[2U] = (cur == 0xFFU) ? 0xFFU : (uint8_t)(cur + 1U);
+        }
 
         /* [3-4] 已完成出针数 uint16 大端 (CHG-023: 目标总数由IPC保存) */
         status_data[3U] = (uint8_t)(done >> 8U);
@@ -1428,30 +1977,28 @@ static BaseType_t cmd_handler_needle_dispense_query(uint8_t id, uint8_t type, ui
 *    @param        type         类型 TP
 *    @param        seq          序列号 SS
 *    @param        content      数据区：
-*                               [动作 1B] 后续参数同旧版格式
-*                               动作 0x01=打印QR码：
-*                                 - 若 content_len > 1：content[1..] 作为 QR 内容
-*                                 - 若 content_len == 1：从 Flash 读取 print_code 作为 QR 内容
+*                               [动作 1B] 后续参数
+*                               动作 0x00=停止（进纸）
+*                                 - 队列 PRINT_JOB_STOP
+*                               动作 0x01=数字打印：
+*                                 - content[1..] 数字字符串 '0'~'9'（可选，省略时取 Flash 后4位）
 *                               动作 0x02=打印黑色方块：
-*                                 - 格式同旧版 (width/height/segments)
-*                               动作 0x03=完整序列：
-*                                 - 队列两个作业：PRINT_JOB_QR + PRINT_JOB_BLACKRECT
-*                                 - QR 内容使用已保存编号或 IPC 数据
-*                               动作 0x04=格式化循环打印：
-*                                 - 队列一个 PRINT_JOB_FORMATTED_LOOP 作业
-*                                 - 无需额外参数，使用 Flash 中的 print_code
-*                                 - 循环：回车→QR→回车→黑块→回车，支持暂停/停止
-*                               动作 0x00=停止（进纸+切纸）
-*                               - 若格式化循环正在运行，设置 g_print_loop_stop=1
-*                               - 否则队列 PRINT_JOB_STOP
+*                                 - content[1-2] width 大端 (8的倍数)
+*                                 - content[3-4] height 大端
+*                                 - content[5] segments
+*                               动作 0x03=还针组合打印（黑块+数字，不切纸）：
+*                                 - content[1-2] rect width 大端 (8的倍数)
+*                                 - content[3-4] rect height 大端
+*                                 - content[5] rect segments
+*                                 - content[6+] 数字字符串 '0'~'9'
+*                                 - 自动依次入队：BLACKRECT → NUMBER → STOP
 *    @param        content_len  数据区长度
 *    @param        resp_buf     回复帧输出缓冲区
 *    @param        resp_len     输出：回复帧长度
 *    @note         队列异步型命令：构造 print_job_t 消息发到 g_print_queue，
 *                  立即回复 ACK 后返回，不等待打印完成。
-*                  打印由独立任务 task_print 串行处理，段间检查 0x18 暂停标志。
+*                  打印由独立任务 task_print 串行处理，段间检查暂停标志。
 *                  队列满时返回 EXC_INTERNAL_BUSY 异常帧。
-*                  不再包含 bsp_uart3_send/vTaskDelay，打印机初始化移至打印任务。
 *    @author       Antimomy
 *    @date         2026/06/16
 **************************************************************************
@@ -1466,14 +2013,14 @@ static BaseType_t cmd_handler_printer_independent(uint8_t id, uint8_t type, uint
 
     (void)type;
 
-//    LOG_INFO("[PRINTER-INDEP] ENTRY: action=0x%02X, seq=0x%02X, content_len=%u",
-//             (unsigned int)((content != NULL && content_len > 0U) ? content[0U] : 0xFFU),
-//             seq, content_len);
+    LOG_INFO("[PRINTER-INDEP] ENTRY: action=0x%02X, seq=0x%02X, content_len=%u",
+             (unsigned int)((content != NULL && content_len > 0U) ? content[0U] : 0xFFU),
+             (unsigned int)seq, (unsigned int)content_len);
     bsp_iwdg_feed();
 
     /* 参数校验: 至少需要 1 字节 [动作] */
     if ((content == NULL) || (content_len < 1U)) {
-//        LOG_INFO("[PRINTER-INDEP] FAIL: content is NULL or length < 1");
+        LOG_INFO("[PRINTER-INDEP] FAIL: content NULL or len<1");
         len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
                                     EXC_INTERNAL_PARAM, NULL, 0U);
         if (len > 0U) { *resp_len = len; }
@@ -1490,41 +2037,37 @@ static BaseType_t cmd_handler_printer_independent(uint8_t id, uint8_t type, uint
     }
 
     action = content[0U];
-//    LOG_INFO("[PRINTER-INDEP] action=0x%02X", action);
 
-    /* ---- 动作 0x01: 打印 QR 码 ---- */
+    /* ---- 动作 0x01: 数字打印（取代旧 QR 码） ---- */
     if (action == 0x01U) {
         print_job_t job;
-        bool        should_increment = false;  /* P1-3: 跟踪是否需自增编号 */
 
-        job.cmd = PRINT_JOB_QR;
-        job.qr.scale    = 6U;
-        job.qr.segments = 13U;
+        job.cmd = PRINT_JOB_NUMBER;
+        job.number.scale = 1U;          /* 默认缩放 1x（无缩放测试精度） */
 
         if (content_len > 1U) {
-            /* 使用 IPC 传入的 QR 内容 */
+            /* 使用 IPC 传入的数字字符串 */
             uint16_t copy_len = (uint16_t)(content_len - 1U);
-            if (copy_len > (uint16_t)sizeof(job.qr.data)) {
-                /* P1-2: 截断时写警告日志并返回错误 */
-//                LOG_INFO("[PRINTER-INDEP] FAIL: QR content length %u exceeds max %u",
-//                         (unsigned int)copy_len, (unsigned int)sizeof(job.qr.data));
+            LOG_INFO("[PRINTER-INDEP] NUMBER from IPC: copy_len=%u, data[0..%u]=%02X %02X %02X %02X",
+                     (unsigned int)copy_len, (unsigned int)(copy_len - 1U),
+                     (unsigned int)content[1U], (unsigned int)(copy_len > 1U ? content[2U] : 0U),
+                     (unsigned int)(copy_len > 2U ? content[3U] : 0U), (unsigned int)(copy_len > 3U ? content[4U] : 0U));
+            if (copy_len > (uint16_t)sizeof(job.number.data)) {
                 len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
                                             EXC_INTERNAL_PARAM, NULL, 0U);
                 if (len > 0U) { *resp_len = len; }
                 return pdFAIL;
             }
             for (i = 0U; i < copy_len; i++) {
-                job.qr.data[i] = content[1U + i];
+                job.number.data[i] = content[1U + i];
             }
-            job.qr.len = copy_len;
-//            LOG_INFO("[PRINTER-INDEP] QR from IPC: len=%u", (unsigned int)copy_len);
+            job.number.len = (uint8_t)copy_len;
         } else {
-            /* 从 Flash 读取当前 print_code 构造 QR 内容: "PN:XXXXXX" */
+            /* 从 Flash 读取当前 print_code，取后 4 位数字 */
+            LOG_INFO("[PRINTER-INDEP] NUMBER from FLASH fallback");
             uint8_t print_code[PRINT_CODE_LEN];
 
-            /* P1-4: 先检查队列可用性再执行 Flash 操作（关中断丢 RX） */
             if (uxQueueSpacesAvailable(g_print_queue) == 0U) {
-//                LOG_INFO("[PRINTER-INDEP] FAIL: queue full, skip print_code setup");
                 len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
                                             EXC_INTERNAL_BUSY, NULL, 0U);
                 if (len > 0U) { *resp_len = len; }
@@ -1532,52 +2075,38 @@ static BaseType_t cmd_handler_printer_independent(uint8_t id, uint8_t type, uint
             }
 
             if (print_code_get_current(print_code)) {
-                job.qr.data[0U] = 'P';
-                job.qr.data[1U] = 'N';
-                job.qr.data[2U] = ':';
-                for (i = 0U; i < PRINT_CODE_LEN; i++) {
-                    job.qr.data[3U + i] = print_code[i];
-                }
-                job.qr.len = 3U + PRINT_CODE_LEN;
-                should_increment = true;        /* 标记需要自增，入队成功后执行 */
-//                LOG_INFO("[PRINTER-INDEP] QR from print_code (hex): %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X",
-//                         (unsigned int)print_code[0], (unsigned int)print_code[1],
-//                         (unsigned int)print_code[2], (unsigned int)print_code[3],
-//                         (unsigned int)print_code[4], (unsigned int)print_code[5],
-//                         (unsigned int)print_code[6], (unsigned int)print_code[7],
-//                         (unsigned int)print_code[8], (unsigned int)print_code[9]);
-//                LOG_INFO("[PRINTER-INDEP] QR from print_code: \"PN:%.*s\"",
-//                         (int)PRINT_CODE_LEN, (const char *)print_code);
+                /* print_code 格式: 前4字母 + 后4数字，取后 4 位 */
+                job.number.data[0U] = print_code[4U];
+                job.number.data[1U] = print_code[5U];
+                job.number.data[2U] = print_code[6U];
+                job.number.data[3U] = print_code[7U];
+                job.number.len = 4U;
             } else {
                 /* Flash 无有效编号，fallback */
-                const uint8_t test_qr[] = "NOCODE";
-                for (i = 0U; i < (uint8_t)(sizeof(test_qr) - 1U); i++) {
-                    job.qr.data[i] = test_qr[i];
-                }
-                job.qr.len = (uint16_t)(sizeof(test_qr) - 1U);
-//                LOG_INFO("[PRINTER-INDEP] print_code invalid, using fallback \"NOCODE\"");
+                job.number.data[0U] = '0';
+                job.number.data[1U] = '0';
+                job.number.data[2U] = '0';
+                job.number.data[3U] = '0';
+                job.number.len = 4U;
             }
         }
 
-        /* 发送到队列 */
+        /* 发送到队列。
+         * CHG-039 G4-R3 / P1-1（用户裁定「每次继续/开始都是重新开始」）：
+         * 中止标志的清理放在 task_print_run() 每个作业开始处，不在此处清 ——
+         * 若当前有作业正在收手，这里清会把它重新激活（反向回归）。
+         * 协议层（命令 ID / 帧格式 / 队列机制）未做任何修改。 */
         if (xQueueSend(g_print_queue, &job, 0U) != pdPASS) {
-//            LOG_INFO("[PRINTER-INDEP] FAIL: queue full, cannot send QR job");
             len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
                                         EXC_INTERNAL_BUSY, NULL, 0U);
             if (len > 0U) { *resp_len = len; }
             return pdFAIL;
         }
 
-        /* P1-3: 入队成功后才自增编号 */
-        if (should_increment) {
-            (void)print_code_increment();
-        }
-
         /* 立即回复 ACK */
         len = frame_build_ack(resp_buf, FRAME_BUF_SIZE, id, seq);
         if (len == 0U) { *resp_len = 0U; return pdFAIL; }
         *resp_len = len;
-//        LOG_INFO("[PRINTER-INDEP] EXIT: QR job queued, ACK sent");
         return pdPASS;
     }
 
@@ -1587,7 +2116,6 @@ static BaseType_t cmd_handler_printer_independent(uint8_t id, uint8_t type, uint
 
         /* 参数校验：至少需要 action(1) + width(2) + height(2) + segments(1) = 6 字节 */
         if (content_len < 6U) {
-//            LOG_INFO("[PRINTER-INDEP] FAIL: content_len=%u < 6 for BLACK_RECT", content_len);
             len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
                                         EXC_INTERNAL_PARAM, NULL, 0U);
             if (len > 0U) { *resp_len = len; }
@@ -1601,8 +2129,6 @@ static BaseType_t cmd_handler_printer_independent(uint8_t id, uint8_t type, uint
 
         /* 参数校验：宽度必须是 8 的倍数 */
         if ((job.rect.width == 0U) || ((job.rect.width % 8U) != 0U)) {
-//            LOG_INFO("[PRINTER-INDEP] FAIL: width=%u invalid (must be >0 and multiple of 8)",
-//                     (unsigned int)job.rect.width);
             len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
                                         EXC_INTERNAL_PARAM, NULL, 0U);
             if (len > 0U) { *resp_len = len; }
@@ -1611,7 +2137,6 @@ static BaseType_t cmd_handler_printer_independent(uint8_t id, uint8_t type, uint
 
         /* 参数校验：高度 > 0 */
         if (job.rect.height == 0U) {
-//            LOG_INFO("[PRINTER-INDEP] FAIL: height=0");
             len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
                                         EXC_INTERNAL_PARAM, NULL, 0U);
             if (len > 0U) { *resp_len = len; }
@@ -1620,16 +2145,16 @@ static BaseType_t cmd_handler_printer_independent(uint8_t id, uint8_t type, uint
 
         /* 参数校验：分段数 >= 1 */
         if (job.rect.segments == 0U) {
-//            LOG_INFO("[PRINTER-INDEP] FAIL: segments=0");
             len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
                                         EXC_INTERNAL_PARAM, NULL, 0U);
             if (len > 0U) { *resp_len = len; }
             return pdFAIL;
         }
 
-        /* 发送到队列 */
+        /* 发送到队列。
+         * CHG-039 G4-R3 / P1-1：中止标志清理由 task_print_run() 在作业开始处
+         * 统一完成，此处不清（避免把正在收手的作业重新激活）。 */
         if (xQueueSend(g_print_queue, &job, 0U) != pdPASS) {
-//            LOG_INFO("[PRINTER-INDEP] FAIL: queue full, cannot send BLACK_RECT job");
             len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
                                         EXC_INTERNAL_BUSY, NULL, 0U);
             if (len > 0U) { *resp_len = len; }
@@ -1640,148 +2165,133 @@ static BaseType_t cmd_handler_printer_independent(uint8_t id, uint8_t type, uint
         len = frame_build_ack(resp_buf, FRAME_BUF_SIZE, id, seq);
         if (len == 0U) { *resp_len = 0U; return pdFAIL; }
         *resp_len = len;
-//        LOG_INFO("[PRINTER-INDEP] EXIT: BLACK_RECT job queued, ACK sent");
         return pdPASS;
     }
 
-    /* ---- 动作 0x03: 完整序列（QR + 黑色方块） ---- */
+    /* ---- 动作 0x03: 还针组合打印（CHG-039 R-4：统一新版面，同步打印） ---- */
     if (action == 0x03U) {
-        print_job_t job_qr;
-        print_job_t job_rect;
-        BaseType_t  qr_queued    = pdFALSE;
-        BaseType_t  rect_queued  = pdFALSE;     /* P0-1: 跟踪 blackrect 入队状态 */
-        uint8_t     qr_has_data  = 0U;
-        bool        increment_code = false;      /* P1-5: 入队成功后才自增 */
+        uint16_t width;
+        uint16_t height;
+        uint16_t segments;
+        uint8_t number[32];
+        uint8_t number_len = 0U;
 
-        /*
-         * 构造 PRINT_JOB_QR 消息
-         * 先准备 QR 数据，再依次入队
-         */
-        job_qr.cmd = PRINT_JOB_QR;
-        job_qr.qr.scale    = 6U;
-        job_qr.qr.segments = 13U;
-
-        if (content_len > 1U) {
-            /* 使用 IPC 传入的 QR 内容 */
-            uint16_t copy_len = (uint16_t)(content_len - 1U);
-            if (copy_len > (uint16_t)sizeof(job_qr.qr.data)) {
-                /* P1-2: 截断时写警告日志并返回错误 */
-//                LOG_INFO("[PRINTER-INDEP] FAIL: FULLSEQ QR content length %u exceeds max %u",
-//                         (unsigned int)copy_len, (unsigned int)sizeof(job_qr.qr.data));
-                len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
-                                            EXC_INTERNAL_PARAM, NULL, 0U);
-                if (len > 0U) { *resp_len = len; }
-                return pdFAIL;
-            }
-            for (i = 0U; i < copy_len; i++) {
-                job_qr.qr.data[i] = content[1U + i];
-            }
-            job_qr.qr.len = copy_len;
-            qr_has_data = 1U;
-//            LOG_INFO("[PRINTER-INDEP] FULLSEQ QR from IPC: len=%u", (unsigned int)copy_len);
-        } else {
-            /* 从 Flash 读取当前 print_code */
-            uint8_t print_code[PRINT_CODE_LEN];
-
-            /* P1-4: 先检查队列可用性再执行 Flash 操作（关中断丢 RX） */
-            if (uxQueueSpacesAvailable(g_print_queue) == 0U) {
-//                LOG_INFO("[PRINTER-INDEP] FAIL: FULLSEQ queue full, skip print_code setup");
-                len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
-                                            EXC_INTERNAL_BUSY, NULL, 0U);
-                if (len > 0U) { *resp_len = len; }
-                return pdFAIL;
-            }
-
-            if (print_code_get_current(print_code)) {
-                job_qr.qr.data[0U] = 'P';
-                job_qr.qr.data[1U] = 'N';
-                job_qr.qr.data[2U] = ':';
-                for (i = 0U; i < PRINT_CODE_LEN; i++) {
-                    job_qr.qr.data[3U + i] = print_code[i];
-                }
-                job_qr.qr.len = 3U + PRINT_CODE_LEN;
-                qr_has_data = 1U;
-                increment_code = true;          /* 标记需要自增，但先不入队 */
-//                LOG_INFO("[PRINTER-INDEP] FULLSEQ QR from print_code: \"PN:%.*s\"",
-//                         (int)PRINT_CODE_LEN, (const char *)print_code);
-            } else {
-                /* Flash 无有效编号，fallback */
-                const uint8_t test_qr[] = "NOCODE";
-                for (i = 0U; i < (uint8_t)(sizeof(test_qr) - 1U); i++) {
-                    job_qr.qr.data[i] = test_qr[i];
-                }
-                job_qr.qr.len = (uint16_t)(sizeof(test_qr) - 1U);
-                qr_has_data = 1U;
-//                LOG_INFO("[PRINTER-INDEP] FULLSEQ print_code invalid, using fallback \"NOCODE\"");
-            }
-        }
-
-        /* 先入队 QR 作业 */
-        if (qr_has_data != 0U) {
-            if (xQueueSend(g_print_queue, &job_qr, 0U) == pdPASS) {
-                qr_queued = pdTRUE;
-                /* P1-5: 入队成功后才自增编号 */
-                if (increment_code) {
-                    (void)print_code_increment();
-                }
-//                LOG_INFO("[PRINTER-INDEP] FULLSEQ QR job queued");
-            } else {
-//                LOG_INFO("[PRINTER-INDEP] FULLSEQ QR queue full, skip QR");
-            }
-        }
-
-        /* 再入队黑色方块作业（固定参数 — P2-6: IPC 传入的 content 参数被忽略） */
-        job_rect.cmd = PRINT_JOB_BLACKRECT;
-        job_rect.rect.width    = 384U;
-        job_rect.rect.height   = 200U;
-        job_rect.rect.segments = 4U;
-
-        if (xQueueSend(g_print_queue, &job_rect, 0U) == pdPASS) {
-            rect_queued = pdTRUE;               /* P0-1: 跟踪入队状态 */
-//            LOG_INFO("[PRINTER-INDEP] FULLSEQ blackrect job queued");
-        } else {
-//            LOG_INFO("[PRINTER-INDEP] FULLSEQ blackrect queue full");
-        }
-
-        /* P0-1: 使用 rect_queued 替代 job_rect.cmd 恒等条件 */
-        if ((qr_queued == pdFALSE) && (rect_queued == pdFALSE)) {
-            /* QR 和 blackrect 均未入队，全面失败 */
+        /* 参数校验: action(1)+width(2)+height(2)+segments(1)+digits(>=1) >= 7 字节 */
+        if (content_len < 7U) {
             len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
-                                        EXC_INTERNAL_BUSY, NULL, 0U);
+                                        EXC_INTERNAL_PARAM, NULL, 0U);
             if (len > 0U) { *resp_len = len; }
-//            LOG_INFO("[PRINTER-INDEP] FAIL: FULLSEQ queue full, no jobs queued");
             return pdFAIL;
         }
 
-        /* 立即回复 ACK（至少一个作业已入队） */
+        /* ---- 解析黑块参数 ---- */
+        width    = (uint16_t)((uint16_t)content[1U] << 8U) | (uint16_t)content[2U];
+        height   = (uint16_t)((uint16_t)content[3U] << 8U) | (uint16_t)content[4U];
+        segments = (uint16_t)content[5U];
+
+        /* 校验：宽度必须是 8 的倍数、> 0、且不超过纸宽 384 dot。
+         * 上界与 0x12 的 cmd_wrap_print_once() 保持同一口径：
+         * 超过 384 时 PrintBlackRectRows() 会静默 return false。 */
+        if ((width == 0U) || ((width % 8U) != 0U) || (width > 384U)) {
+            len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
+                                        EXC_INTERNAL_PARAM, NULL, 0U);
+            if (len > 0U) { *resp_len = len; }
+            return pdFAIL;
+        }
+
+        /* 校验：高度 > 0 */
+        if (height == 0U) {
+            len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
+                                        EXC_INTERNAL_PARAM, NULL, 0U);
+            if (len > 0U) { *resp_len = len; }
+            return pdFAIL;
+        }
+
+        /* 校验：分段数 >= 1 */
+        if (segments == 0U) {
+            len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
+                                        EXC_INTERNAL_PARAM, NULL, 0U);
+            if (len > 0U) { *resp_len = len; }
+            return pdFAIL;
+        }
+
+        /* ---- 准备编号 ---- */
+        {
+            uint16_t digit_len = (uint16_t)(content_len - 6U);
+
+            if (digit_len > 0U) {
+                /* 使用 IPC 传入的编号字符串。
+                 * 上限 10 与 num_print_string_rows() 的 NUM_PRINT_MAX_CHARS 一致：
+                 * 超过 10 字符字模渲染会直接 return false，表现为「只有黑块和空行、
+                 * 编号一个点都不打，但照样回 ACK」的静默失败，必须在此前置拒绝。 */
+                if (digit_len > 10U) {
+                    len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
+                                                EXC_INTERNAL_PARAM, NULL, 0U);
+                    if (len > 0U) { *resp_len = len; }
+                    return pdFAIL;
+                }
+                for (i = 0U; i < digit_len; i++) {
+                    number[i] = content[6U + i];
+                }
+                number_len = (uint8_t)digit_len;
+            } else {
+                /* 从 Flash 读取当前 print_code，打印全部 8 位（4字母+4数字，fallback） */
+                uint8_t print_code[PRINT_CODE_LEN];
+
+                if (print_code_get_current(print_code)) {
+                    for (i = 0U; i < PRINT_CODE_LEN; i++) {
+                        number[i] = print_code[i];
+                    }
+                } else {
+                    for (i = 0U; i < PRINT_CODE_LEN; i++) {
+                        number[i] = '0';
+                    }
+                }
+                number_len = PRINT_CODE_LEN;
+            }
+        }
+
+        /* 端点空闲等待：避免与在途队列作业 / 光栅行同时在 UART3 上输出。
+         * 只等不排：等不到就回 BUSY，不把本次打印塞进队列。
+         * CHG-039 R-5 做法①：实现统一到 cmd_wrap_wait_printer_idle()。 */
+        if (cmd_wrap_wait_printer_idle() != pdPASS) {
+            len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
+                                        EXC_INTERNAL_BUSY, NULL, 0U);
+            if (len > 0U) { *resp_len = len; }
+            return pdFAIL;
+        }
+
+        /* 统一新版面（CHG-039 R-4）：实心黑块 → 中间空行 → 编号 → 尾空行。
+         * 直接调用 task_print_wrap_layout()，与 0x12 完全同一实现，
+         * 因此尾部空行高度由 WRAP_PRINT_TRAIL_FEED_DOTS 宏控制。
+         * 不切纸：切纸由 IPC 单独发 0x17 action=0x00 控制。
+         * 中止标志已在 cmd_wrap_wait_printer_idle() 入口清 0（G4-R3 / P1-1）。 */
+        printer_pause_set(0U);
+        task_print_wrap_layout(width, height, segments,
+                               number, number_len);
+
+        /* CHG-039 G4-R3 / P2-3：中止后不得回 ACK 成功（同 0x12 口径）。 */
+        if (task_print_wrap_abort_is_requested() != 0U) {
+            LOG_INFO("[PRINTER-INDEP] ABORTED by emergency stop, action=0x03 discarded");
+            len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
+                                        EXC_INTERNAL_BUSY, NULL, 0U);
+            if (len > 0U) { *resp_len = len; }
+            return pdFAIL;
+        }
+
         len = frame_build_ack(resp_buf, FRAME_BUF_SIZE, id, seq);
         if (len == 0U) { *resp_len = 0U; return pdFAIL; }
         *resp_len = len;
-//        LOG_INFO("[PRINTER-INDEP] EXIT: FULLSEQ jobs queued, ACK sent");
         return pdPASS;
     }
 
-    /* ---- 动作 0x04: 格式化循环打印（回车+QR+回车+黑块+回车，循环） ---- */
-    if (action == 0x04U) {
+    /* ---- 动作 0x00: 停止（进纸） ---- */
+    if (action == 0x00U) {
         print_job_t job;
 
-        /* 参数校验：不需要额外参数，使用 Flash 中的 print_code */
-//        LOG_INFO("[PRINTER-INDEP] FORMATTED_LOOP: action=0x04");
+        job.cmd = PRINT_JOB_STOP;
 
-        /* P1-4: 先检查队列可用性再执行 Flash 操作 */
-        if (uxQueueSpacesAvailable(g_print_queue) == 0U) {
-//            LOG_INFO("[PRINTER-INDEP] FAIL: FORMATTED_LOOP queue full");
-            len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
-                                        EXC_INTERNAL_BUSY, NULL, 0U);
-            if (len > 0U) { *resp_len = len; }
-            return pdFAIL;
-        }
-
-        job.cmd = PRINT_JOB_FORMATTED_LOOP;
-
-        /* 发送到队列 */
         if (xQueueSend(g_print_queue, &job, 0U) != pdPASS) {
-//            LOG_INFO("[PRINTER-INDEP] FAIL: FORMATTED_LOOP queue full, cannot send");
             len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
                                         EXC_INTERNAL_BUSY, NULL, 0U);
             if (len > 0U) { *resp_len = len; }
@@ -1792,43 +2302,7 @@ static BaseType_t cmd_handler_printer_independent(uint8_t id, uint8_t type, uint
         len = frame_build_ack(resp_buf, FRAME_BUF_SIZE, id, seq);
         if (len == 0U) { *resp_len = 0U; return pdFAIL; }
         *resp_len = len;
-//        LOG_INFO("[PRINTER-INDEP] EXIT: FORMATTED_LOOP job queued, ACK sent");
-
         return pdPASS;
-    }
-
-    /* ---- 动作 0x00: 停止（进纸+切纸） ---- */
-    if (action == 0x00U) {
-        /* 如果格式化循环打印正在运行，设置停止标志，循环退出时自行切纸 */
-        if (g_print_loop_active != 0U) {
-//            LOG_INFO("[PRINTER-INDEP] STOP: loop active, setting g_print_loop_stop=1");
-            g_print_loop_stop = 1U;
-            /* 不回复 ACK，循环退出时自行切纸 */
-            *resp_len = 0U;
-            return pdPASS;
-        }
-
-        /* 否则保持原有行为：队列 PRINT_JOB_STOP */
-        {
-            print_job_t job;
-
-            job.cmd = PRINT_JOB_STOP;
-
-            if (xQueueSend(g_print_queue, &job, 0U) != pdPASS) {
-//                LOG_INFO("[PRINTER-INDEP] FAIL: queue full, cannot send STOP job");
-                len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
-                                            EXC_INTERNAL_BUSY, NULL, 0U);
-                if (len > 0U) { *resp_len = len; }
-                return pdFAIL;
-            }
-
-            /* 立即回复 ACK */
-            len = frame_build_ack(resp_buf, FRAME_BUF_SIZE, id, seq);
-            if (len == 0U) { *resp_len = 0U; return pdFAIL; }
-            *resp_len = len;
-//            LOG_INFO("[PRINTER-INDEP] EXIT: STOP job queued, ACK sent");
-            return pdPASS;
-        }
     }
 
     /* 无效动作 */
@@ -1851,8 +2325,8 @@ static BaseType_t cmd_handler_printer_independent(uint8_t id, uint8_t type, uint
 *    @param        resp_buf     回复帧输出缓冲区
 *    @param        resp_len     输出：回复帧长度
 *    @retval       pdPASS 命令接受, pdFAIL 参数无效
-*    @note         即时型命令: 调用 qr_print_set_pause(1) 设置暂停标志，
-*                  打印机在段间检查标志并暂停等待。同步 ACK 回复。
+*    @note         即时型命令: 调用 printer_pause_set(1) 设置暂停标志，
+*                  打印机在黑块打印段间检查标志并暂停等待。同步 ACK 回复。
 *    @author       Antimomy
 *    @date         2026/06/16
 **************************************************************************
@@ -1869,7 +2343,7 @@ static BaseType_t cmd_handler_print_pause(uint8_t id, uint8_t type, uint8_t seq,
 
 //    LOG_INFO("[PRINT-PAUSE] ENTRY: id=0x%02X, seq=0x%02X", id, seq);
 
-    qr_print_set_pause(1U);
+    printer_pause_set(1U);
 
     len = frame_build_ack(resp_buf, FRAME_BUF_SIZE, id, seq);
     if (len == 0U) { *resp_len = 0U; return pdFAIL; }
@@ -1890,7 +2364,7 @@ static BaseType_t cmd_handler_print_pause(uint8_t id, uint8_t type, uint8_t seq,
 *    @param        resp_buf     回复帧输出缓冲区
 *    @param        resp_len     输出：回复帧长度
 *    @retval       pdPASS 命令接受, pdFAIL 参数无效
-*    @note         即时型命令: 调用 qr_print_set_pause(0) 清除暂停标志，
+*    @note         即时型命令: 调用 printer_pause_set(0) 清除暂停标志，
 *                  打印机在段间检查标志后恢复打印。同步 ACK 回复。
 *    @author       Antimomy
 *    @date         2026/06/16
@@ -1908,12 +2382,699 @@ static BaseType_t cmd_handler_print_resume(uint8_t id, uint8_t type, uint8_t seq
 
 //    LOG_INFO("[PRINT-RESUME] ENTRY: id=0x%02X, seq=0x%02X", id, seq);
 
-    qr_print_set_pause(0U);
+    printer_pause_set(0U);
 
     len = frame_build_ack(resp_buf, FRAME_BUF_SIZE, id, seq);
     if (len == 0U) { *resp_len = 0U; return pdFAIL; }
     *resp_len = len;
 //    LOG_INFO("[PRINT-RESUME] EXIT: ACK sent, resp_len=%u", len);
+    return pdPASS;
+}
+
+/* ======== 0x1A 废针包裹电机参数设置 (控制, 即时型) ======== */
+
+/*************************************************************************
+*    @brief        废针包裹电机参数设置处理 — 通过上位机在线配置方向/速度/电流
+*    @param        id           指令 ID（固定为 0x1A）
+*    @param        type         类型 TP
+*    @param        seq          序列号 SS
+*    @param        content      数据区 5 字节：
+*                               [0] 方向: 0x00=CW, 非0=CCW
+*                               [1-2] 速度: 大端 uint16 (0.1RPM, 1-30000)
+*                               [3-4] 电流: 大端 uint16 (mA, 0-5000)
+*    @param        content_len  数据区长度（期望 >= 5）
+*    @param        resp_buf     回复帧输出缓冲区
+*    @param        resp_len     输出：回复帧长度
+*    @retval       pdPASS 参数设置成功, pdFAIL 参数无效
+*    @note         即时型命令：设置成功后立即保存到 Flash。
+*                 废针包裹电机为 CH1 (g_cmd_zdt_wrap)。
+*                 懒初始化：如 ZDT CH1 未初始化则先 init。
+*                 保存调用 motor_config_save_all() 保留转盘参数不变。
+*    @author       Code Agent
+*    @date         2026/07/01
+**************************************************************************
+*/
+static BaseType_t cmd_handler_waste_wrap_cfg(uint8_t id, uint8_t type, uint8_t seq,
+                                              const uint8_t *content, uint8_t content_len,
+                                              uint8_t *resp_buf, uint16_t *resp_len)
+{
+    uint16_t   len;
+    uint16_t   dir;
+    uint16_t   speed;
+    uint16_t   current;
+    BaseType_t ret;
+
+    (void)type;
+
+    /* 参数校验: 需要 5 字节 [dir][speed_H][speed_L][current_H][current_L] */
+    if ((content == NULL) || (content_len < 5U)) {
+        len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
+                                    EXC_INTERNAL_PARAM, NULL, 0U);
+        if (len > 0U) { *resp_len = len; }
+        return pdFAIL;
+    }
+
+    /* 解析方向 */
+    dir = (content[0U] == 0U) ? MODBUS_ZDT_DIR_CW : MODBUS_ZDT_DIR_CCW;
+
+    /* 解析速度 (大端) */
+    speed = ((uint16_t)content[1U] << 8U) | (uint16_t)content[2U];
+    if ((speed < 1U) || (speed > 30000U)) {
+        len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
+                                    EXC_INTERNAL_PARAM, NULL, 0U);
+        if (len > 0U) { *resp_len = len; }
+        return pdFAIL;
+    }
+
+    /* 解析电流 (大端) */
+    current = ((uint16_t)content[3U] << 8U) | (uint16_t)content[4U];
+    if (current > 5000U) {
+        len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
+                                    EXC_INTERNAL_PARAM, NULL, 0U);
+        if (len > 0U) { *resp_len = len; }
+        return pdFAIL;
+    }
+
+    /* 懒初始化 ZDT CH1 */
+    if (g_zdt_wrap_initialized == 0U) {
+        ret = modbus_zdt_init(&g_cmd_zdt_wrap, MODBUS_ZDT_CH1,
+                              MODBUS_ZDT_DEFAULT_ADDR);
+        if (ret != pdPASS) {
+            len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
+                                        EXC_INTERNAL_UNKNOWN, NULL, 0U);
+            if (len > 0U) { *resp_len = len; }
+            return pdFAIL;
+        }
+        g_zdt_wrap_initialized = 1U;
+    }
+
+    /* 依次设置方向、速度、电流 (均在 IDLE 状态校验) */
+    ret = modbus_zdt_set_dir(&g_cmd_zdt_wrap, dir);
+    if (ret != pdPASS) {
+        len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
+                                    EXC_INTERNAL_BUSY, NULL, 0U);
+        if (len > 0U) { *resp_len = len; }
+        return pdFAIL;
+    }
+
+    ret = modbus_zdt_set_speed(&g_cmd_zdt_wrap, speed);
+    if (ret != pdPASS) {
+        len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
+                                    EXC_INTERNAL_BUSY, NULL, 0U);
+        if (len > 0U) { *resp_len = len; }
+        return pdFAIL;
+    }
+
+    ret = modbus_zdt_set_max_current(&g_cmd_zdt_wrap, current);
+    if (ret != pdPASS) {
+        len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
+                                    EXC_INTERNAL_BUSY, NULL, 0U);
+        if (len > 0U) { *resp_len = len; }
+        return pdFAIL;
+    }
+
+    /* 全部成功 → 保存到 Flash (保持转盘参数不变, 先加载后覆盖) */
+    {
+        uint16_t ch0_dir;
+        uint16_t ch0_speed;
+        uint16_t ch0_current;
+        uint16_t ch1_speed;
+        uint16_t ch1_current;
+        uint32_t ch1_rev;
+        uint16_t load_ch1_dir;
+        uint16_t ch0_position_timeout_s;
+        uint16_t ch0_zero_timeout_s;
+        uint16_t dummy_pos_to;
+        uint16_t dummy_joy_to;
+        uint16_t dummy_vib_dur;
+
+        if (motor_config_load_all(&ch1_speed, &ch1_current, &ch1_rev,
+                                   &load_ch1_dir, &ch0_dir,
+                                   &ch0_speed, &ch0_current,
+                                   &ch0_position_timeout_s, &ch0_zero_timeout_s,
+                                   &dummy_pos_to, &dummy_joy_to,
+                                   &dummy_vib_dur)) {
+            /* Flash 有效: 覆盖废针参数, 保留转盘参数 + 超时参数 */
+        } else {
+            /* Flash 无效: 转盘用默认值 */
+            ch0_dir     = 0U;
+            ch0_speed   = 10U;
+            ch0_current = 0U;
+            ch1_rev     = 0U;
+            ch0_position_timeout_s = 120U;  /* 原 60U, 2026-11-12 用户裁定方向 C */
+            ch0_zero_timeout_s     = 120U;  /* 原 60U, 2026-11-12 用户裁定方向 C */
+        }
+
+        ret = motor_config_save_all(speed, current, ch1_rev,
+                                     dir, ch0_dir,
+                                     ch0_speed, ch0_current,
+                                     ch0_position_timeout_s, ch0_zero_timeout_s,
+                                     dummy_pos_to, dummy_joy_to,
+                                     dummy_vib_dur) ? pdPASS : pdFAIL;
+        if (ret != pdPASS) {
+            len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
+                                        EXC_FLASH_WRITE_FAIL, NULL, 0U);
+            if (len > 0U) { *resp_len = len; }
+            return pdFAIL;
+        }
+    }
+
+    /* 回复 ACK */
+    len = frame_build_ack(resp_buf, FRAME_BUF_SIZE, id, seq);
+    if (len == 0U) { *resp_len = 0U; return pdFAIL; }
+    *resp_len = len;
+    return pdPASS;
+}
+
+/* ======== 0x1B 转盘电机参数设置 (控制, 即时型, CHG-032 删除方向字段) ======== */
+
+/*************************************************************************
+*    @brief        转盘电机参数设置处理 — 通过上位机在线配置速度/电流
+*    @param        id           指令 ID（固定为 0x1B）
+*    @param        type         类型 TP
+*    @param        seq          序列号 SS
+*    @param        content      数据区 4 字节：
+*                               [0-1] 速度: 大端 uint16 (RPM, 1-3000)
+*                               [2-3] 电流: 大端 uint16 (mA, 0-5000)
+*    @param        content_len  数据区长度（必须严格等于 4，多一字节即报错）
+*    @param        resp_buf     回复帧输出缓冲区
+*    @param        resp_len     输出：回复帧长度
+*    @retval       pdPASS 参数设置成功, pdFAIL 参数无效
+*    @note         即时型命令：设置成功后立即保存到 Flash。
+*                 转盘电机为 CH0 (g_cmd_zdt_rotary)。
+*                 懒初始化：如 ZDT CH0 未初始化则先 init。
+*                 保存调用 motor_config_save_all() 保留废针参数不变。
+*                 CHG-032: 删除方向字段，DATA 区 5B→4B，DL 0x0005→0x0004，
+*                 整帧 14B→13B。转盘转向不再由上位机维护，沿用 Flash 现值
+*                 （save_all 的 CH0 方向实参取 load_all 读出的 load_ch0_dir，
+*                 不写 0/默认值，避免静默改变转向）。
+*                 CHG-032: 长度必须严格等于 4，防止旧 5B 帧被静默误解析
+*                 （旧 5B 帧 68 04 1B 01 81 00 05 00 0B 13 13 88 C7 16 在新代码下
+*                 会解析出 speed=11RPM/current=4883mA 且两条范围校验均通过，
+*                 从而回 ACK 但速度静默错误；上位机改造期间必须显式报错）。
+*    @author       Code Agent
+*    @date         2026/07/01
+*    @date         2026/09/16 CHG-032: 删除方向字段
+**************************************************************************
+*/
+static BaseType_t cmd_handler_rotary_cfg(uint8_t id, uint8_t type, uint8_t seq,
+                                          const uint8_t *content, uint8_t content_len,
+                                          uint8_t *resp_buf, uint16_t *resp_len)
+{
+    uint16_t   len;
+    uint16_t   speed;
+    uint16_t   current;
+    BaseType_t ret;
+
+    (void)type;
+
+    /* 参数校验: 必须严格等于 4 字节 [speed_H][speed_L][current_H][current_L]
+     * CHG-032: 长度必须严格等于 4，防止旧 5B 帧被静默误解析
+     * （旧 5B 帧会解析出 speed=11RPM/current=4883mA 并通过范围校验，
+     *  进而回 ACK 但速度静默错误；此处一律以 0xE0 报错） */
+    if ((content == NULL) || (content_len != 4U)) {
+        len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
+                                    EXC_INTERNAL_PARAM, NULL, 0U);
+        if (len > 0U) { *resp_len = len; }
+        return pdFAIL;
+    }
+
+    /* 解析速度 (大端, 单位 RPM) */
+    speed = ((uint16_t)content[0U] << 8U) | (uint16_t)content[1U];
+    if ((speed < 1U) || (speed > 3000U)) {
+        len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
+                                    EXC_INTERNAL_PARAM, NULL, 0U);
+        if (len > 0U) { *resp_len = len; }
+        return pdFAIL;
+    }
+
+    /* 解析电流 (大端) */
+    current = ((uint16_t)content[2U] << 8U) | (uint16_t)content[3U];
+    if (current > 5000U) {
+        len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
+                                    EXC_INTERNAL_PARAM, NULL, 0U);
+        if (len > 0U) { *resp_len = len; }
+        return pdFAIL;
+    }
+
+    /* 懒初始化 ZDT CH0 */
+    if (g_zdt_rotary_initialized == 0U) {
+        ret = modbus_zdt_init(&g_cmd_zdt_rotary, MODBUS_ZDT_CH0,
+                              MODBUS_ZDT_DEFAULT_ADDR);
+        if (ret != pdPASS) {
+            len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
+                                        EXC_INTERNAL_UNKNOWN, NULL, 0U);
+            if (len > 0U) { *resp_len = len; }
+            return pdFAIL;
+        }
+        g_zdt_rotary_initialized = 1U;
+    }
+
+    /* 依次设置速度、电流 (均在 IDLE 状态校验)
+     * CHG-032: 方向字段已从协议删除, 不再调用 modbus_zdt_set_dir(),
+     * BUSY 判定仅依据 set_speed / set_max_current 两项返回值。 */
+    ret = modbus_zdt_set_speed(&g_cmd_zdt_rotary, speed);
+    if (ret != pdPASS) {
+        len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
+                                    EXC_INTERNAL_BUSY, NULL, 0U);
+        if (len > 0U) { *resp_len = len; }
+        return pdFAIL;
+    }
+
+    ret = modbus_zdt_set_max_current(&g_cmd_zdt_rotary, current);
+    if (ret != pdPASS) {
+        len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
+                                    EXC_INTERNAL_BUSY, NULL, 0U);
+        if (len > 0U) { *resp_len = len; }
+        return pdFAIL;
+    }
+
+    /* 全部成功 → 保存到 Flash (保持废针参数不变, 先加载后覆盖) */
+    {
+        uint16_t ch1_speed;
+        uint16_t ch1_current;
+        uint32_t ch1_rev;
+        uint16_t ch1_dir;
+        uint16_t load_ch0_dir;
+        uint16_t load_ch0_speed;
+        uint16_t load_ch0_current;
+        uint16_t ch0_position_timeout_s;
+        uint16_t ch0_zero_timeout_s;
+        uint16_t dummy_pos_to;
+        uint16_t dummy_joy_to;
+        uint16_t dummy_vib_dur;
+
+        if (motor_config_load_all(&ch1_speed, &ch1_current, &ch1_rev,
+                                   &ch1_dir, &load_ch0_dir,
+                                   &load_ch0_speed, &load_ch0_current,
+                                   &ch0_position_timeout_s, &ch0_zero_timeout_s,
+                                   &dummy_pos_to, &dummy_joy_to,
+                                   &dummy_vib_dur)) {
+            /* Flash 有效: 覆盖转盘速度/电流, 保留废针参数 + 超时参数
+             * CHG-032: load_ch0_dir 为本命令 CH0 方向的唯一来源, 原样回写 */
+        } else {
+            /* Flash 无效: 废针用默认值; CH0 方向回退出厂默认 CW
+             * (load_all 在 magic 不匹配时已填入 0U, 此处显式赋值以便阅读) */
+            ch1_speed    = 3000U;
+            ch1_current  = 2000U;
+            ch1_rev      = 0U;
+            ch1_dir      = 1U;
+            load_ch0_dir = 0U;
+            ch0_position_timeout_s = 120U;  /* 原 600U, 2026-11-12 用户裁定方向 C */
+            ch0_zero_timeout_s     = 120U;  /* 原 600U, 2026-11-12 用户裁定方向 C */
+        }
+
+        ret = motor_config_save_all(ch1_speed, ch1_current, ch1_rev,
+                                     ch1_dir, load_ch0_dir,
+                                     speed, current,
+                                     ch0_position_timeout_s, ch0_zero_timeout_s,
+                                     dummy_pos_to, dummy_joy_to,
+                                     dummy_vib_dur) ? pdPASS : pdFAIL;
+        if (ret != pdPASS) {
+            len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
+                                        EXC_FLASH_WRITE_FAIL, NULL, 0U);
+            if (len > 0U) { *resp_len = len; }
+            return pdFAIL;
+        }
+    }
+
+    /* 回复 ACK */
+    len = frame_build_ack(resp_buf, FRAME_BUF_SIZE, id, seq);
+    if (len == 0U) { *resp_len = 0U; return pdFAIL; }
+    *resp_len = len;
+    return pdPASS;
+}
+
+/* ======== 0x1C 转盘超时配置 (控制, 即时型+Flash持久化) ======== */
+
+/*************************************************************************
+*    @brief        转盘超时配置 — 通过上位机在线配置 CH0 定位超时和回零超时
+*    @param        id           指令 ID（固定为 0x1C）
+*    @param        type         类型 TP
+*    @param        seq          序列号 SS
+*    @param        content      数据区 4 字节：
+*                               [0-1] 针盒定位超时: 大端 uint16 (秒, 1-65535)
+*                               [2-3] 回零超时: 大端 uint16 (秒, 1-65535)
+*    @param        content_len  数据区长度（期望 >= 4）
+*    @param        resp_buf     回复帧输出缓冲区
+*    @param        resp_len     输出：回复帧长度
+*    @retval       pdPASS 设置成功, pdFAIL 参数无效
+*    @note         即时型命令：设置成功后立即保存到 Flash。
+*                 ZDT CH0 (g_cmd_zdt_rotary), 懒初始化。
+*                 保存调用 motor_config_save_all() 保留其他参数不变。
+*    @author       Code Agent
+*    @date         2026/07/01
+**************************************************************************
+*/
+static BaseType_t cmd_handler_rotary_timeout_cfg(uint8_t id, uint8_t type, uint8_t seq,
+                                                   const uint8_t *content, uint8_t content_len,
+                                                   uint8_t *resp_buf, uint16_t *resp_len)
+{
+    uint16_t   len;
+    uint16_t   position_timeout_s;
+    uint16_t   zero_timeout_s;
+    BaseType_t ret;
+
+    (void)type;
+
+    /* 参数校验: 需要 4 字节 [pos_H][pos_L][zero_H][zero_L] */
+    if ((content == NULL) || (content_len < 4U)) {
+        len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
+                                    EXC_INTERNAL_PARAM, NULL, 0U);
+        if (len > 0U) { *resp_len = len; }
+        return pdFAIL;
+    }
+
+    /* 解析定位超时 (大端, 单位秒) */
+    position_timeout_s = ((uint16_t)content[0U] << 8U) | (uint16_t)content[1U];
+    if ((position_timeout_s < 1U) || (position_timeout_s > 65535U)) {
+        len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
+                                    EXC_INTERNAL_PARAM, NULL, 0U);
+        if (len > 0U) { *resp_len = len; }
+        return pdFAIL;
+    }
+
+    /* 解析回零超时 (大端, 单位秒) */
+    zero_timeout_s = ((uint16_t)content[2U] << 8U) | (uint16_t)content[3U];
+    if ((zero_timeout_s < 1U) || (zero_timeout_s > 65535U)) {
+        len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
+                                    EXC_INTERNAL_PARAM, NULL, 0U);
+        if (len > 0U) { *resp_len = len; }
+        return pdFAIL;
+    }
+
+    /* 懒初始化 ZDT CH0 */
+    if (g_zdt_rotary_initialized == 0U) {
+        ret = modbus_zdt_init(&g_cmd_zdt_rotary, MODBUS_ZDT_CH0,
+                              MODBUS_ZDT_DEFAULT_ADDR);
+        if (ret != pdPASS) {
+            len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
+                                        EXC_INTERNAL_UNKNOWN, NULL, 0U);
+            if (len > 0U) { *resp_len = len; }
+            return pdFAIL;
+        }
+        g_zdt_rotary_initialized = 1U;
+    }
+
+    /* 设置定位超时 (转换秒→毫秒) */
+    ret = modbus_zdt_set_position_timeout(&g_cmd_zdt_rotary,
+                                          (uint32_t)position_timeout_s * 1000U);
+    if (ret != pdPASS) {
+        len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
+                                    EXC_INTERNAL_BUSY, NULL, 0U);
+        if (len > 0U) { *resp_len = len; }
+        return pdFAIL;
+    }
+
+    /* 设置回零超时 (转换秒→毫秒) */
+    ret = modbus_zdt_set_zero_timeout(&g_cmd_zdt_rotary,
+                                      (uint32_t)zero_timeout_s * 1000U);
+    if (ret != pdPASS) {
+        len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
+                                    EXC_INTERNAL_BUSY, NULL, 0U);
+        if (len > 0U) { *resp_len = len; }
+        return pdFAIL;
+    }
+
+    /* 全部成功 → 保存到 Flash (保持其他参数不变, 先加载后覆盖) */
+    {
+        uint16_t ch1_speed;
+        uint16_t ch1_current;
+        uint32_t ch1_rev;
+        uint16_t ch1_dir;
+        uint16_t ch0_dir;
+        uint16_t ch0_speed;
+        uint16_t ch0_current;
+        uint16_t dummy_pos_timeout;
+        uint16_t dummy_zero_timeout;
+        uint16_t dummy_pos_to;
+        uint16_t dummy_joy_to;
+        uint16_t dummy_vib_dur;
+
+        if (motor_config_load_all(&ch1_speed, &ch1_current, &ch1_rev,
+                                   &ch1_dir, &ch0_dir,
+                                   &ch0_speed, &ch0_current,
+                                   &dummy_pos_timeout, &dummy_zero_timeout,
+                                   &dummy_pos_to, &dummy_joy_to,
+                                   &dummy_vib_dur)) {
+            /* Flash 有效: 覆盖超时参数, 保留其他参数 */
+        } else {
+            /* Flash 无效: 其他参数用默认值 */
+            ch1_speed   = 3000U;
+            ch1_current = 2000U;
+            ch1_rev     = 0U;
+            ch1_dir     = 1U;
+            ch0_dir     = 0U;
+            ch0_speed   = 10U;
+            ch0_current = 0U;
+        }
+
+        ret = motor_config_save_all(ch1_speed, ch1_current, ch1_rev,
+                                     ch1_dir, ch0_dir,
+                                     ch0_speed, ch0_current,
+                                     position_timeout_s, zero_timeout_s,
+                                     dummy_pos_to, dummy_joy_to,
+                                     dummy_vib_dur) ? pdPASS : pdFAIL;
+        if (ret != pdPASS) {
+            len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
+                                        EXC_FLASH_WRITE_FAIL, NULL, 0U);
+            if (len > 0U) { *resp_len = len; }
+            return pdFAIL;
+        }
+    }
+
+    /* 回复 ACK */
+    len = frame_build_ack(resp_buf, FRAME_BUF_SIZE, id, seq);
+    if (len == 0U) { *resp_len = 0U; return pdFAIL; }
+    *resp_len = len;
+    return pdPASS;
+}
+
+/* ======== 0x1D POS/JOY超时配置 (控制, 即时型, 已持久化: Flash word[6]) ======== */
+
+/*************************************************************************
+*    @brief        POS/JOY超时配置 — 通过上位机在线配置定位电机和拨杆电机超时
+*    @param        id           指令 ID（固定为 0x1D）
+*    @param        type         类型 TP
+*    @param        seq          序列号 SS
+*    @param        content      数据区 4 字节：
+*                               [0-1] POS定位电机超时: 大端 uint16 (秒, 1-65535)
+*                               [2-3] JOY拨杆电机超时: 大端 uint16 (秒, 1-65535)
+*    @param        content_len  数据区长度（期望 >= 4）
+*    @param        resp_buf     回复帧输出缓冲区
+*    @param        resp_len     输出：回复帧长度
+*    @retval       pdPASS 设置成功, pdFAIL 参数无效
+*    @note         POS/JOY 超时设置后**立即持久化到 Flash**（word[6]）:
+*                  成功设置电机超时后调用 motor_config_save_all() 写回整页参数，
+*                  掉电/复位后由 task_motor_ctrl 开机加载恢复。
+*                  (旧注释误写"不持久化到 Flash"，2026-10-11 按实现更正，见 Q-16)
+*                 操作 g_motor_pos / g_motor_joy (定义在 task_motor_ctrl.c)。
+*    @author       Code Agent
+*    @date         2026/07/01
+**************************************************************************
+*/
+static BaseType_t cmd_handler_pos_joy_timeout_cfg(uint8_t id, uint8_t type, uint8_t seq,
+                                                    const uint8_t *content, uint8_t content_len,
+                                                    uint8_t *resp_buf, uint16_t *resp_len)
+{
+    uint16_t len;
+    uint16_t pos_timeout_s;
+    uint16_t joy_timeout_s;
+
+    (void)type;
+
+    /* 参数校验: 需要 4 字节 [pos_H][pos_L][joy_H][joy_L] */
+    if ((content == NULL) || (content_len < 4U)) {
+        len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
+                                    EXC_INTERNAL_PARAM, NULL, 0U);
+        if (len > 0U) { *resp_len = len; }
+        return pdFAIL;
+    }
+
+    /* 解析 POS 定位电机超时 (大端, 单位秒) */
+    pos_timeout_s = ((uint16_t)content[0U] << 8U) | (uint16_t)content[1U];
+    if ((pos_timeout_s < 1U) || (pos_timeout_s > 65535U)) {
+        len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
+                                    EXC_INTERNAL_PARAM, NULL, 0U);
+        if (len > 0U) { *resp_len = len; }
+        return pdFAIL;
+    }
+
+    /* 解析 JOY 拨杆电机超时 (大端, 单位秒) */
+    joy_timeout_s = ((uint16_t)content[2U] << 8U) | (uint16_t)content[3U];
+    if ((joy_timeout_s < 1U) || (joy_timeout_s > 65535U)) {
+        len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
+                                    EXC_INTERNAL_PARAM, NULL, 0U);
+        if (len > 0U) { *resp_len = len; }
+        return pdFAIL;
+    }
+
+    /* 设置 POS 电机超时 (转换秒→毫秒) */
+    motor_pos_set_timeout_ms(&g_motor_pos, pos_timeout_s * 1000U);
+
+    /* 设置 JOY 电机超时 (转换秒→毫秒) */
+    motor_joy_set_timeout_ms(&g_motor_joy, joy_timeout_s * 1000U);
+
+    /* 全部成功 → 保存到 Flash (保持其他参数不变, 先加载后覆盖) */
+    {
+        uint16_t ch1_speed;
+        uint16_t ch1_current;
+        uint32_t ch1_rev;
+        uint16_t ch1_dir;
+        uint16_t ch0_dir;
+        uint16_t ch0_speed;
+        uint16_t ch0_current;
+        uint16_t ch0_pos_to;
+        uint16_t ch0_zero_to;
+        uint16_t dummy_load_pos_to;
+        uint16_t dummy_load_joy_to;
+        uint16_t dummy_vib_dur;
+
+        if (motor_config_load_all(&ch1_speed, &ch1_current, &ch1_rev,
+                                   &ch1_dir, &ch0_dir,
+                                   &ch0_speed, &ch0_current,
+                                   &ch0_pos_to, &ch0_zero_to,
+                                   &dummy_load_pos_to, &dummy_load_joy_to,
+                                   &dummy_vib_dur)) {
+            /* Flash 有效: 覆盖 POS/JOY 超时, 保留其他参数 */
+        } else {
+            /* Flash 无效: 其他参数用默认值 */
+            ch1_speed   = 3000U;
+            ch1_current = 2000U;
+            ch1_rev     = 0U;
+            ch1_dir     = 1U;
+            ch0_dir     = 0U;
+            ch0_speed   = 10U;
+            ch0_current = 0U;
+            ch0_pos_to  = 120U;  /* 原 600U, 2026-11-12 用户裁定方向 C */
+            ch0_zero_to = 120U;  /* 原 600U, 2026-11-12 用户裁定方向 C */
+        }
+
+        if (!motor_config_save_all(ch1_speed, ch1_current, ch1_rev,
+                                    ch1_dir, ch0_dir,
+                                    ch0_speed, ch0_current,
+                                    ch0_pos_to, ch0_zero_to,
+                                    pos_timeout_s, joy_timeout_s,
+                                    dummy_vib_dur)) {
+            len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
+                                        EXC_FLASH_WRITE_FAIL, NULL, 0U);
+            if (len > 0U) { *resp_len = len; }
+            return pdFAIL;
+        }
+    }
+
+    /* 回复 ACK */
+    len = frame_build_ack(resp_buf, FRAME_BUF_SIZE, id, seq);
+    if (len == 0U) { *resp_len = 0U; return pdFAIL; }
+    *resp_len = len;
+    return pdPASS;
+}
+
+/* ======== 0x1E VIB震动时长配置 (控制, 即时型, 持久化) ======== */
+
+/*************************************************************************
+*    @brief        VIB震动时长配置 — 通过上位机在线配置震动电机运行时长
+*    @param        id           指令 ID（固定为 0x1E）
+*    @param        type         类型 TP
+*    @param        seq          序列号 SS
+*    @param        content      数据区 2 字节：
+*                               [0-1] 震动时长: 大端 uint16 (毫秒, 10-65534)
+*    @param        content_len  数据区长度（期望 >= 2）
+*    @param        resp_buf     回复帧输出缓冲区
+*    @param        resp_len     输出：回复帧长度
+*    @retval       pdPASS 设置成功, pdFAIL 参数无效
+*    @note         CHG-031: 单位由"秒"改为"毫秒"，不再做秒→毫秒换算。
+*                 上限 65534 而非 65535: 0xFFFF 是 Flash 的"从未写入"哨兵
+*                 (见 motor_config.c load_all 的 raw_vib 回退)，用 65535 会无法持久化。
+*                 下限 10: duration_ticks = duration_ms / 10，0 tick 被视为"持续运行"。
+*                 操作 g_motor_vib (定义在 task_motor_ctrl.c)。
+*                 委托给 motor_vib_set_duration() 设置电机 duration_ticks。
+*                 成功后将时长写入 Flash (保持其他参数不变, 先加载后覆盖)。
+*    @author       Code Agent
+*    @date         2026/09/16
+**************************************************************************
+*/
+static BaseType_t cmd_handler_vib_duration_cfg(uint8_t id, uint8_t type, uint8_t seq,
+                                                 const uint8_t *content, uint8_t content_len,
+                                                 uint8_t *resp_buf, uint16_t *resp_len)
+{
+    uint16_t len;
+    uint16_t duration_ms;
+
+    (void)type;
+
+    /* 参数校验: 需要 2 字节 [dur_H][dur_L] */
+    if ((content == NULL) || (content_len < 2U)) {
+        len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
+                                    EXC_INTERNAL_PARAM, NULL, 0U);
+        if (len > 0U) { *resp_len = len; }
+        return pdFAIL;
+    }
+
+    /* 解析震动时长 (大端, 单位毫秒) */
+    duration_ms = ((uint16_t)content[0U] << 8U) | (uint16_t)content[1U];
+    if ((duration_ms < 10U) || (duration_ms > 65534U)) {
+        len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
+                                    EXC_INTERNAL_PARAM, NULL, 0U);
+        if (len > 0U) { *resp_len = len; }
+        return pdFAIL;
+    }
+
+    /* 设置 VIB 电机震动时长 (参数已是毫秒, 直接下发) */
+    motor_vib_set_duration(&g_motor_vib, duration_ms);
+
+    /* 全部成功 → 保存到 Flash (保持其他参数不变, 先加载后覆盖) */
+    {
+        uint16_t ch1_speed;
+        uint16_t ch1_current;
+        uint32_t ch1_rev;
+        uint16_t ch1_dir;
+        uint16_t ch0_dir;
+        uint16_t ch0_speed;
+        uint16_t ch0_current;
+        uint16_t ch0_pos_to;
+        uint16_t ch0_zero_to;
+        uint16_t dummy_pos_to;
+        uint16_t dummy_joy_to;
+        uint16_t dummy_vib_dur;
+
+        if (motor_config_load_all(&ch1_speed, &ch1_current, &ch1_rev,
+                                   &ch1_dir, &ch0_dir,
+                                   &ch0_speed, &ch0_current,
+                                   &ch0_pos_to, &ch0_zero_to,
+                                   &dummy_pos_to, &dummy_joy_to,
+                                   &dummy_vib_dur)) {
+            /* Flash 有效: 覆盖 VIB 时长, 保留其他参数 */
+        } else {
+            /* Flash 无效: 其他参数用默认值 */
+            ch1_speed   = 3000U;
+            ch1_current = 2000U;
+            ch1_rev     = 0U;
+            ch1_dir     = 1U;
+            ch0_dir     = 0U;
+            ch0_speed   = 10U;
+            ch0_current = 0U;
+            ch0_pos_to  = 120U;  /* 原 600U, 2026-11-12 用户裁定方向 C */
+            ch0_zero_to = 120U;  /* 原 600U, 2026-11-12 用户裁定方向 C */
+        }
+
+        if (!motor_config_save_all(ch1_speed, ch1_current, ch1_rev,
+                                    ch1_dir, ch0_dir,
+                                    ch0_speed, ch0_current,
+                                    ch0_pos_to, ch0_zero_to,
+                                    dummy_pos_to, dummy_joy_to,
+                                    duration_ms)) {
+            len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
+                                        EXC_FLASH_WRITE_FAIL, NULL, 0U);
+            if (len > 0U) { *resp_len = len; }
+            return pdFAIL;
+        }
+    }
+
+    /* 回复 ACK */
+    len = frame_build_ack(resp_buf, FRAME_BUF_SIZE, id, seq);
+    if (len == 0U) { *resp_len = 0U; return pdFAIL; }
+    *resp_len = len;
     return pdPASS;
 }
 
@@ -1987,6 +3148,46 @@ static BaseType_t cmd_handler_sensor_query(uint8_t id, uint8_t type, uint8_t seq
     return pdPASS;
 }
 
+/* ======== 0x46 打印机纸张状态查询 (查询) ======== */
+
+/*************************************************************************
+*    @brief        打印机纸张状态查询处理
+*    @param        id           指令 ID（固定为 0x46）
+*    @param        type         类型 TP
+*    @param        seq          序列号 SS
+*    @param        content      数据区（忽略）
+*    @param        content_len  数据区长度（忽略）
+*    @param        resp_buf     回复帧输出缓冲区
+*    @param        resp_len     输出：回复帧长度
+*    @retval       pdPASS 成功
+*    @note         调用 printer_check_paper() 读取纸张状态缓存，不发起总线通信。
+*                  返回 1 字节: 0x00=缺纸, 0x01=有纸。
+*    @author       Antimomy
+*    @date         2026/07/08
+**************************************************************************
+*/
+static BaseType_t cmd_handler_printer_query(uint8_t id, uint8_t type, uint8_t seq,
+                                             const uint8_t *content, uint8_t content_len,
+                                             uint8_t *resp_buf, uint16_t *resp_len)
+{
+    uint16_t len;
+    uint8_t  paper_status;
+
+    (void)type;
+    (void)content;
+    (void)content_len;
+
+    /* 读取纸张状态：true=有纸, false=缺纸 */
+    paper_status = printer_check_paper() ? 0x01U : 0x00U;
+
+    /* 回复完成帧 */
+    len = frame_build_complete(resp_buf, FRAME_BUF_SIZE, id, seq,
+                               &paper_status, 1U);
+    if (len == 0U) { *resp_len = 0U; return pdFAIL; }
+    *resp_len = len;
+    return pdPASS;
+}
+
 /* ======== 0x50 定位电机测试 (控制, 异步型) ======== */
 
 /*************************************************************************
@@ -2010,17 +3211,55 @@ static BaseType_t cmd_handler_pos_test(uint8_t id, uint8_t type, uint8_t seq,
                                         const uint8_t *content, uint8_t content_len,
                                         uint8_t *resp_buf, uint16_t *resp_len)
 {
-    uint8_t    times;
+    uint16_t   times;
     uint16_t   len;
     BaseType_t ret;
+    uint8_t    debug_resp[3U];
 
     (void)type;
+
+    /* 调试子命令：[0x02][比较值高字节][比较值低字节]，范围 0~20000。 */
+    if ((content != NULL) && (content_len == 3U) && (content[0U] == 0x02U)) {
+        uint16_t ticks = ((uint16_t)content[1U] << 8) | (uint16_t)content[2U];
+        uint16_t duty_x100;
+
+        if (ticks > SERVO_PWM_PERIOD_TICKS) {
+            len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
+                                        EXC_INTERNAL_PARAM, NULL, 0U);
+            if (len > 0U) { *resp_len = len; }
+            return pdFAIL;
+        }
+
+        (void)motor_ctrl_stop_pos();
+        ret = servo_pos_set_compare_debug(ticks);
+        if (ret != pdPASS) {
+            len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
+                                        EXC_INTERNAL_PARAM, NULL, 0U);
+            if (len > 0U) { *resp_len = len; }
+            return pdFAIL;
+        }
+
+        duty_x100 = (uint16_t)(((uint32_t)ticks * 10000U) / SERVO_PWM_PERIOD_TICKS);
+        LOG_INFO("[SERVO-DEBUG] POS PA0 compare=%u us, duty=%u.%02u%%",
+                 (unsigned int)ticks,
+                 (unsigned int)(duty_x100 / 100U),
+                 (unsigned int)(duty_x100 % 100U));
+
+        debug_resp[0U] = 0x02U;
+        debug_resp[1U] = (uint8_t)(ticks >> 8);
+        debug_resp[2U] = (uint8_t)ticks;
+        len = frame_build_complete(resp_buf, FRAME_BUF_SIZE, id, seq,
+                                   debug_resp, sizeof(debug_resp));
+        if (len == 0U) { *resp_len = 0U; return pdFAIL; }
+        *resp_len = len;
+        return pdPASS;
+    }
 
 //    LOG_INFO("[POS-TEST] Handler ENTRY: id=0x%02X, seq=0x%02X, content_len=%u",
 //             id, seq, content_len);
 
-    /* 参数校验: 至少需要 1 字节 [往复次数] */
-    if ((content == NULL) || (content_len < 1U)) {
+    /* 参数校验: 至少需要 2 字节 [往复次数 uint16 大端] */
+    if ((content == NULL) || (content_len < 2U)) {
 //        LOG_INFO("[POS-TEST] FAIL: invalid param (content=%p, content_len=%u)",
 //                 (void*)content, content_len);
         len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
@@ -2029,7 +3268,7 @@ static BaseType_t cmd_handler_pos_test(uint8_t id, uint8_t type, uint8_t seq,
         return pdFAIL;
     }
 
-    times = content[0U];
+    times = ((uint16_t)content[0U] << 8) | (uint16_t)content[1U];
     if (times == 0U) {
 //        LOG_INFO("[POS-TEST] FAIL: times=0");
         len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
@@ -2041,7 +3280,7 @@ static BaseType_t cmd_handler_pos_test(uint8_t id, uint8_t type, uint8_t seq,
 //    LOG_INFO("[POS-TEST] calling motor_ctrl_start_pos (times=%u)...", times);
 
     /* 启动 POS 定位电机往返序列 */
-    ret = motor_ctrl_start_pos(id, (uint16_t)times);
+    ret = motor_ctrl_start_pos(id, times);
     if (ret != pdPASS) {
 //        LOG_INFO("[POS-TEST] FAIL: motor_ctrl_start_pos returned pdFAIL");
         len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
@@ -2083,17 +3322,55 @@ static BaseType_t cmd_handler_joy_test(uint8_t id, uint8_t type, uint8_t seq,
                                         const uint8_t *content, uint8_t content_len,
                                         uint8_t *resp_buf, uint16_t *resp_len)
 {
-    uint8_t    times;
+    uint16_t   times;
     uint16_t   len;
     BaseType_t ret;
+    uint8_t    debug_resp[3U];
 
     (void)type;
+
+    /* 调试子命令：[0x02][比较值高字节][比较值低字节]，范围 0~20000。 */
+    if ((content != NULL) && (content_len == 3U) && (content[0U] == 0x02U)) {
+        uint16_t ticks = ((uint16_t)content[1U] << 8) | (uint16_t)content[2U];
+        uint16_t duty_x100;
+
+        if (ticks > SERVO_PWM_PERIOD_TICKS) {
+            len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
+                                        EXC_INTERNAL_PARAM, NULL, 0U);
+            if (len > 0U) { *resp_len = len; }
+            return pdFAIL;
+        }
+
+        (void)motor_ctrl_stop_joy();
+        ret = servo_joy_set_compare_debug(ticks);
+        if (ret != pdPASS) {
+            len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
+                                        EXC_INTERNAL_PARAM, NULL, 0U);
+            if (len > 0U) { *resp_len = len; }
+            return pdFAIL;
+        }
+
+        duty_x100 = (uint16_t)(((uint32_t)ticks * 10000U) / SERVO_PWM_PERIOD_TICKS);
+        LOG_INFO("[SERVO-DEBUG] JOY PA1 compare=%u us, duty=%u.%02u%%",
+                 (unsigned int)ticks,
+                 (unsigned int)(duty_x100 / 100U),
+                 (unsigned int)(duty_x100 % 100U));
+
+        debug_resp[0U] = 0x02U;
+        debug_resp[1U] = (uint8_t)(ticks >> 8);
+        debug_resp[2U] = (uint8_t)ticks;
+        len = frame_build_complete(resp_buf, FRAME_BUF_SIZE, id, seq,
+                                   debug_resp, sizeof(debug_resp));
+        if (len == 0U) { *resp_len = 0U; return pdFAIL; }
+        *resp_len = len;
+        return pdPASS;
+    }
 
 //    LOG_INFO("[JOY-TEST] Handler ENTRY: id=0x%02X, seq=0x%02X, content_len=%u",
 //             id, seq, content_len);
 
-    /* 参数校验: 至少需要 1 字节 [往复次数] */
-    if ((content == NULL) || (content_len < 1U)) {
+    /* 参数校验: 至少需要 2 字节 [往复次数 uint16 大端] */
+    if ((content == NULL) || (content_len < 2U)) {
 //        LOG_INFO("[JOY-TEST] FAIL: invalid param (content=%p, content_len=%u)",
 //                 (void*)content, content_len);
         len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
@@ -2102,7 +3379,7 @@ static BaseType_t cmd_handler_joy_test(uint8_t id, uint8_t type, uint8_t seq,
         return pdFAIL;
     }
 
-    times = content[0U];
+    times = ((uint16_t)content[0U] << 8) | (uint16_t)content[1U];
     if (times == 0U) {
 //        LOG_INFO("[JOY-TEST] FAIL: times=0");
         len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
@@ -2114,7 +3391,7 @@ static BaseType_t cmd_handler_joy_test(uint8_t id, uint8_t type, uint8_t seq,
 //    LOG_INFO("[JOY-TEST] calling motor_ctrl_start_joy (times=%u)...", times);
 
     /* 启动 JOY 拨杆电机往返序列 */
-    ret = motor_ctrl_start_joy(id, seq, (uint16_t)times);
+    ret = motor_ctrl_start_joy(id, seq, times);
     if (ret != pdPASS) {
 //        LOG_INFO("[JOY-TEST] FAIL: motor_ctrl_start_joy returned pdFAIL");
         len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
@@ -2149,6 +3426,10 @@ static BaseType_t cmd_handler_joy_test(uint8_t id, uint8_t type, uint8_t seq,
 *    @note         即时型命令: 立即回复完成帧。
 *                  启动时：动作=0x01 + 持续秒数（秒数转换为毫秒）。
 *                  停止时：动作=0x00，立即停止震动电机。
+*    @warning      **单位陷阱 (Q-17)**：本命令(0x52)的时长字段单位是**秒**，
+*                  而 0x13 和 0x1E 的时长字段单位是**毫秒**。三者混用会造成
+*                  1000 倍的时长偏差（例如同样发 60，本命令=60s，0x1E=60ms）。
+*                  是否统一语义需 PM/Arch 裁定，本次不改协议字段语义。
 *    @author       Antimomy
 *    @date         2026/06/11
 **************************************************************************
@@ -2161,7 +3442,6 @@ static BaseType_t cmd_handler_vib_test(uint8_t id, uint8_t type, uint8_t seq,
     uint16_t   duration_ms;
     uint16_t   len;
     BaseType_t ret;
-    uint8_t    result_data[1U];
 
     (void)type;
 
@@ -2183,20 +3463,16 @@ static BaseType_t cmd_handler_vib_test(uint8_t id, uint8_t type, uint8_t seq,
 
     if (action == 0x00U) {
         /* 停止震动电机 */
-//        LOG_INFO("[VIB-TEST] action=STOP, calling motor_ctrl_stop_vib");
         ret = motor_ctrl_stop_vib();
         if (ret != pdPASS) {
-//            LOG_INFO("[VIB-TEST] FAIL: motor_ctrl_stop_vib returned pdFAIL");
             len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
                                         EXC_INTERNAL_BUSY, NULL, 0U);
             if (len > 0U) { *resp_len = len; }
             return pdFAIL;
         }
-//        LOG_INFO("[VIB-TEST] motor_ctrl_stop_vib SUCCESS");
     } else if (action == 0x01U) {
         /* 启动震动电机 */
         if (content_len < 2U) {
-//            LOG_INFO("[VIB-TEST] FAIL: content_len < 2 for START action");
             len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
                                         EXC_INTERNAL_PARAM, NULL, 0U);
             if (len > 0U) { *resp_len = len; }
@@ -2205,33 +3481,32 @@ static BaseType_t cmd_handler_vib_test(uint8_t id, uint8_t type, uint8_t seq,
 
         /* 持续秒数，单位：秒，转换为毫秒 */
         duration_ms = (uint16_t)content[1U] * 1000U;
-//        LOG_INFO("[VIB-TEST] action=START, duration=%u sec (%u ms)",
-//                 content[1U], duration_ms);
 
         ret = motor_ctrl_start_vib(id, duration_ms);
         if (ret != pdPASS) {
-//            LOG_INFO("[VIB-TEST] FAIL: motor_ctrl_start_vib returned pdFAIL");
             len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
                                         EXC_INTERNAL_BUSY, NULL, 0U);
             if (len > 0U) { *resp_len = len; }
             return pdFAIL;
         }
-//        LOG_INFO("[VIB-TEST] motor_ctrl_start_vib SUCCESS");
+        /* 注册异步通知：motor_ctrl 巡检到 DONE 时自动发送 COMPLETE */
+        motor_ctrl_set_vib_pending(id, seq);
+        /* 异步型: 先回复 ACK */
+        len = frame_build_ack(resp_buf, FRAME_BUF_SIZE, id, seq);
+        if (len == 0U) { *resp_len = 0U; return pdFAIL; }
+        *resp_len = len;
+        return pdPASS;
     } else {
-//        LOG_INFO("[VIB-TEST] FAIL: invalid action=0x%02X", action);
         len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
                                     EXC_INTERNAL_PARAM, NULL, 0U);
         if (len > 0U) { *resp_len = len; }
         return pdFAIL;
     }
 
-    /* 即时型: 回复完成帧 */
-    result_data[0] = RESULT_SUCCESS;
-    len = frame_build_complete(resp_buf, FRAME_BUF_SIZE, id, seq,
-                               result_data, 1U);
+    /* 停止/无效动作: 回复 ACK */
+    len = frame_build_ack(resp_buf, FRAME_BUF_SIZE, id, seq);
     if (len == 0U) { *resp_len = 0U; return pdFAIL; }
     *resp_len = len;
-//    LOG_INFO("[VIB-TEST] EXIT: COMPLETE sent, resp_len=%u", len);
     return pdPASS;
 }
 
@@ -2252,6 +3527,11 @@ static BaseType_t cmd_handler_vib_test(uint8_t id, uint8_t type, uint8_t seq,
 *                  启动时：动作=0x01 + 时长秒数（2字节大端）。
 *                  停止时：动作=0x00，立即停止废针包裹电机。
 *                  启动成功后回复 ACK，完成/异常由 task_motor_ctrl 异步发送。
+*    @warning      **时长参数当前不生效 (Q-18)**：启动分支解析出的 duration_sec
+*                  随即被 (void) 丢弃，固件**不注册任何定时停止**；停止条件依赖
+*                  modbus_zdt_poll 的「连续 3 次读到 0 转速」判定，与时长无关。
+*                  因此发「老化 60s」实际会一直转到收到 0x53 停止命令或急停。
+*                  是否为设计意图（老化由外部停止）需 PM/用户裁定，本次不改行为。
 *    @author       Antimomy
 *    @date         2026/06/11
 **************************************************************************
@@ -2302,6 +3582,15 @@ static BaseType_t cmd_handler_waste_aging(uint8_t id, uint8_t type, uint8_t seq,
 //            LOG_INFO("[WASTE-AGING] ZDT CH1 initialized successfully");
         }
 
+        /* CHG-051 §4.4 出口纪律 / B-6 统一收口（2026-11-12）：
+         * 本命令自身从不切 PD4，正常情况下这里是无害空调用；但若「还针（0x12）
+         * 跑到一半 → IPC 发本命令停止 CH1」，EXTI4 仍停在 PD4，PE4 限位 1
+         * 保持降级。还针侧**没有黑块状态机**（blk_state_machine_poll 只在自治
+         * 任务里跑），故 CH1 的每个停机出口必须自己回切 —— 本处正是收口点。
+         * bsp_exti_switch_to_pe4() 内部自带 g_exti4_owner == 0U 早退，
+         * 未进过 PD4 时不会误清真实的 PE4 限位沿，可无条件调用。
+         * 顺序按 P3-5 纪律：先回切 PE4，再发停止帧。 */
+        bsp_exti_switch_to_pe4();
         ret = modbus_zdt_waste_wrap_stop(&g_cmd_zdt_wrap);
         if (ret != pdPASS) {
 //            LOG_INFO("[WASTE-AGING] WARN: modbus_zdt_waste_wrap_stop returned pdFAIL (non-blocking)");
@@ -2318,6 +3607,7 @@ static BaseType_t cmd_handler_waste_aging(uint8_t id, uint8_t type, uint8_t seq,
     /* 启动废针包裹电机 */
     if (action == 0x01U) {
         uint16_t duration_sec;
+        (void)duration_sec;   /* Q-18: 时长参数被丢弃, 无定时停止, 见函数头 @warning */
 
         if (content_len < 3U) {
 //            LOG_INFO("[WASTE-AGING] FAIL: content_len < 3 for START action");
@@ -2393,8 +3683,8 @@ static BaseType_t cmd_handler_waste_aging(uint8_t id, uint8_t type, uint8_t seq,
 *    @param        resp_len     输出：回复帧长度
 *    @retval       pdPASS 命令接受, pdFAIL 参数无效
 *    @note         异步型命令: 启动设备老化测试（广播指令，CB1 和 CB2 各自回复）。
-*                  设备掩码：bit0=转盘电机，bit1=拨杆电机，bit2-7 预留。
-*                  CB2 负责：转盘电机 (ZDT CH0)、拨杆电机 (JOY)。
+*                  设备掩码：bit0=转盘电机，bit1=拨杆电机，bit2=废针包裹电机，bit3=打印机循环打印，bit4-7 预留。
+*                  CB2 负责：转盘电机 (ZDT CH0)、拨杆电机 (JOY)、废针包裹电机 (ZDT CH1)、打印机循环打印。
 *                  启动成功后回复 ACK，完成后回复完成帧。
 *                  注意：本命令属于广播指令（目标 0x06），CB1 和 CB2 同时响应。
 *    @author       Antimomy
@@ -2441,6 +3731,23 @@ static BaseType_t cmd_handler_device_aging_ctrl(uint8_t id, uint8_t type, uint8_
         (void)motor_ctrl_brake_joy();
 //        LOG_INFO("[DEVICE-AGING] JOY motor stopped");
 
+        /* CHG-051 §4.4 出口纪律 / B-6 统一收口（2026-11-12）：
+         * 本命令自身从不切 PD4，正常老化停止时这里是无害空调用；但若「还针（0x12）
+         * 跑到一半 → IPC 发本命令停止整机老化」，EXTI4 仍停在 PD4，PE4 限位 1
+         * 保持降级。还针侧**没有黑块状态机**（blk_state_machine_poll 只在自治
+         * 任务里跑），故 CH1 的每个停机出口必须自己回切 —— 本处正是收口点。
+         * 位置口径与 0xF0 急停一致：放在 g_zdt_wrap_initialized 判断**之外**，
+         * 因 bsp_exti_switch_to_pe4() 内部自带 g_exti4_owner == 0U 早退，
+         * 未进过 PD4 时是无害空调用；放外层可无条件收口，不依赖 CH1 是否初始化。 */
+        task_waste_black_monitor_stop();
+        bsp_exti_switch_to_pe4();
+
+        /* 停止废针包裹电机（如已初始化） */
+        if (g_zdt_wrap_initialized != 0U) {
+            (void)modbus_zdt_waste_wrap_stop(&g_cmd_zdt_wrap);
+//            LOG_INFO("[DEVICE-AGING] ZDT CH1 stopped");
+        }
+
         /* 回复完成帧 */
         len = frame_build_complete(resp_buf, FRAME_BUF_SIZE, id, seq, NULL, 0U);
         if (len == 0U) { *resp_len = 0U; return pdFAIL; }
@@ -2468,7 +3775,7 @@ static BaseType_t cmd_handler_device_aging_ctrl(uint8_t id, uint8_t type, uint8_
 //        LOG_INFO("[DEVICE-AGING] action=START, duration=%u sec, device_mask=0x%02X",
 //                 duration_sec, device_mask);
 
-        /* CB2 负责：bit0=转盘电机，bit1=拨杆电机 */
+        /* CB2 负责：bit0=转盘电机，bit1=拨杆电机，bit2=废针包裹电机，bit3=预留（原打印机循环打印已移除），bit4-7 预留 */
         if ((device_mask & 0x01U) != 0U) {
 //            LOG_INFO("[DEVICE-AGING] mask bit0 SET -> starting rotary motor aging");
 
@@ -2532,10 +3839,50 @@ static BaseType_t cmd_handler_device_aging_ctrl(uint8_t id, uint8_t type, uint8_
         }
 
         if ((device_mask & 0x02U) != 0U) {
-            /* TODO: 启动拨杆电机老化逻辑（往复循环） */
-//            LOG_INFO("[DEVICE-AGING] mask bit1 SET -> skipping JOY (TODO)");
+            /* 启动拨杆电机老化（往复循环） */
+            ret = motor_ctrl_start_joy(id, seq, 65535U);
+            if (ret != pdPASS) {
+                len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
+                                            EXC_INTERNAL_BUSY, NULL, 0U);
+                if (len > 0U) { *resp_len = len; }
+                return pdFAIL;
+            }
+//            LOG_INFO("[DEVICE-AGING] JOY aging started");
         } else {
 //            LOG_INFO("[DEVICE-AGING] mask bit1 NOT set -> skipping JOY");
+        }
+
+        if ((device_mask & 0x04U) != 0U) {
+//            LOG_INFO("[DEVICE-AGING] mask bit2 SET -> starting waste wrap motor aging");
+
+            /* 启动废针包裹电机老化（懒初始化） */
+            if (g_zdt_wrap_initialized == 0U) {
+                ret = modbus_zdt_init(&g_cmd_zdt_wrap, MODBUS_ZDT_CH1,
+                                      MODBUS_ZDT_DEFAULT_ADDR);
+                if (ret != pdPASS) {
+//                    LOG_INFO("[DEVICE-AGING] FAIL: modbus_zdt_init CH1 failed");
+                    len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
+                                                EXC_INTERNAL_UNKNOWN, NULL, 0U);
+                    if (len > 0U) { *resp_len = len; }
+                    return pdFAIL;
+                }
+                g_zdt_wrap_initialized = 1U;
+//                LOG_INFO("[DEVICE-AGING] ZDT CH1 initialized");
+            }
+
+            /* 使用当前配置启动废针包裹电机老化（速度/电流/加速度通过 0x1A 预先设置） */
+            ret = modbus_zdt_waste_wrap_start(&g_cmd_zdt_wrap);
+            if (ret != pdPASS) {
+//                LOG_INFO("[DEVICE-AGING] FAIL: modbus_zdt_waste_wrap_start failed");
+                len = frame_build_exception(resp_buf, FRAME_BUF_SIZE, id, seq,
+                                            EXC_INTERNAL_BUSY, NULL, 0U);
+                if (len > 0U) { *resp_len = len; }
+                return pdFAIL;
+            }
+            motor_ctrl_set_zdt1_pending(id, seq);
+//            LOG_INFO("[DEVICE-AGING] ZDT CH1 aging started");
+        } else {
+//            LOG_INFO("[DEVICE-AGING] mask bit2 NOT set -> skipping waste wrap");
         }
 
         /* 异步型: 回复 ACK */
@@ -2600,6 +3947,68 @@ static BaseType_t cmd_handler_device_aging_query(uint8_t id, uint8_t type, uint8
     return pdPASS;
 }
 
+/* ======== 0x56 老化优雅停止 ======== */
+
+/*************************************************************************
+*    @brief        老化优雅停止处理：各电机归位到限位1
+*    @param        id           指令 ID（固定为 0x56）
+*    @param        type         类型 TP
+*    @param        seq          序列号 SS
+*    @param        content      数据区（无数据区）
+*    @param        content_len  数据区长度（期望为 0）
+*    @param        resp_buf     回复帧输出缓冲区
+*    @param        resp_len     输出：回复帧长度
+*    @retval       pdPASS 命令执行成功
+*    @note         POS/JOY 制动后归位到限位1，VIB 停止；转盘与出针流程不干预。
+*                  该函数仅为固定逻辑，无异步完成帧。
+*    @warning      **JOY 归位超时用的是编译期常量 (Q-19)**：下方调用点传
+*                  MOTOR_JOY_DEFAULT_TIMEOUT(50000ms)，而非 Flash word[6] 中
+*                  0x1D 配置的 JOY 超时值。若现场把 JOY 超时改为 5000ms，
+*                  本命令归位仍会等满 50s。修此需改读 g_motor_joy.timeout_ticks
+*                  或 Flash 加载值，属运行行为变更，待 PM/Arch 裁定。
+*    @author       Antimomy
+*    @date         2026/06/11
+*    @date         2026-10-11 补充注释块与 Q-19 标注
+**************************************************************************
+*/
+static BaseType_t cmd_handler_aging_stop(uint8_t id, uint8_t type, uint8_t seq,
+                                          const uint8_t *content, uint8_t content_len,
+                                          uint8_t *resp_buf, uint16_t *resp_len)
+{
+    uint16_t len;
+    uint8_t  result_data[1U];
+
+    (void)type;
+    (void)content;
+    (void)content_len;
+
+    LOG_INFO("[AGING-STOP] graceful stop: returning motors to limit1...");
+
+    /* POS 制动后回到限位 1 */
+    (void)motor_ctrl_brake_pos();
+    motor_pos_start_forward(&g_motor_pos);
+    LOG_INFO("[AGING-STOP] POS -> LIMIT1");
+
+    /* JOY 制动后回到限位 1 (超时用编译期常量, 不读 Flash, 见函数头 Q-19) */
+    (void)motor_ctrl_brake_joy();
+    motor_joy_forward_to_limit(&g_motor_joy, MOTOR_JOY_DEFAULT_TIMEOUT);
+    LOG_INFO("[AGING-STOP] JOY -> LIMIT1");
+
+    /* VIB 停止 */
+    (void)motor_ctrl_stop_vib();
+    LOG_INFO("[AGING-STOP] VIB stopped");
+
+    /* 转盘：不干预，等当前 0x10 完成自然停在针盒位 */
+    /* 出针流程：不干预，跑完当前轮自然到 COMPLETE */
+
+    /* 回复完成帧 */
+    result_data[0] = RESULT_SUCCESS;
+    len = frame_build_complete(resp_buf, FRAME_BUF_SIZE, id, seq, result_data, 1U);
+    if (len == 0U) { *resp_len = 0U; return pdFAIL; }
+    *resp_len = len;
+    return pdPASS;
+}
+
 /* ======== 0xF0 紧急停止 (紧急停止) ======== */
 
 /*************************************************************************
@@ -2629,18 +4038,71 @@ static BaseType_t cmd_handler_emergency_stop(uint8_t id, uint8_t type, uint8_t s
     (void)content;
     (void)content_len;
 
+    LOG_INFO("[ESTOP] START: stopping all motors...");
+
     /* 立即停止所有板载直流电机 */
     (void)motor_ctrl_brake_pos();
     (void)motor_ctrl_brake_joy();
     (void)motor_ctrl_stop_vib();
+    LOG_INFO("[ESTOP] DC motors: brake POS/JOY, stop VIB done");
 
     /* ZDT 步进电机紧急停止 */
+    LOG_INFO("[ESTOP] ZDT cmd_rotary init=%u state=%u",
+             (unsigned int)g_zdt_rotary_initialized,
+             (unsigned int)g_cmd_zdt_rotary.state);
     if (g_zdt_rotary_initialized != 0U) {
         (void)modbus_zdt_emergency_stop(&g_cmd_zdt_rotary);
+        LOG_INFO("[ESTOP] ZDT cmd_rotary: emergency_stop sent, new state=%u",
+                 (unsigned int)g_cmd_zdt_rotary.state);
     }
+
+    LOG_INFO("[ESTOP] ZDT cmd_wrap init=%u state=%u",
+             (unsigned int)g_zdt_wrap_initialized,
+             (unsigned int)g_cmd_zdt_wrap.state);
+    /* CHG-051 §4.4 出口纪律 / B-6 统一收口（2026-11-12）：
+     * 还针（0x12）进入点会把 EXTI4 端口源切到 PD4，而还针侧**没有黑块状态机**
+     * （blk_state_machine_poll 只在自治任务里跑，且其 g_blk_state 与还针无关），
+     * 故还针流程的每一个 CH1 停机出口都必须自己回切 PE4 —— 否则急停后
+     * PE4 限位 1 会一直保持降级，要等**下一条 0x12 停止帧**才恢复
+     * （安全功能失效窗口，本轮正是补齐该缺口）。
+     * 本调用放在 g_zdt_wrap_initialized 判断**之外**：bsp_exti_switch_to_pe4()
+     * 内部自带 g_exti4_owner == 0U 早退，未进过 PD4 时是无害空调用，
+     * 放在外层可无条件收口，比嵌进 if 内更彻底（不依赖 CH1 是否初始化）。
+     * 顺序按 P3-5 纪律：**先回切 PE4，再发急停帧**，与 0x12 停止分支同口径，
+     * 便于阅读与审计；对 emergency_stop 本身而言两者实际无先后依赖。 */
+    task_waste_black_monitor_stop();
+    bsp_exti_switch_to_pe4();
     if (g_zdt_wrap_initialized != 0U) {
         (void)modbus_zdt_emergency_stop(&g_cmd_zdt_wrap);
+        LOG_INFO("[ESTOP] ZDT cmd_wrap: emergency_stop sent, new state=%u",
+                 (unsigned int)g_cmd_zdt_wrap.state);
     }
+
+    LOG_INFO("[ESTOP] ZDT autonomous state=%u ch=%u",
+             (unsigned int)g_autonomous_zdt.state,
+             (unsigned int)g_autonomous_zdt.ch);
+    (void)modbus_zdt_emergency_stop(&g_autonomous_zdt);
+    LOG_INFO("[ESTOP] ZDT autonomous: emergency_stop sent, new state=%u",
+             (unsigned int)g_autonomous_zdt.state);
+
+    /* 退出出针流程，切回 IDLE */
+    task_autonomous_abort();
+    LOG_INFO("[ESTOP] autonomous aborted");
+
+    /* CHG-039 G4-R3（用户裁定「急停就直接让他停了即可，下次重新打印」）：
+     * 丢弃仍在打印队列中的作业 —— 被停掉的那一幅作废，不允许急停后
+     * 再把残留作业继续打出来。中止标志**不在此处清**：它由下一条打印
+     * 命令在自己的入口统一清 0（ownership 见 cmd_wrap_wait_printer_idle /
+     * 0x17 入队点），此处清会误伤正在收手的队列打印。 */
+    if (g_print_queue != NULL) {
+        (void)xQueueReset(g_print_queue);
+    }
+    LOG_INFO("[ESTOP] pending print jobs discarded");
+
+    /* CHG-039 G4-R3 / P1-2（用户裁定「暂停作废」）：急停后 0x18 的暂停
+     * 状态一并作废，否则后续打印会卡在暂停轮询里等 0x19，而 0x19 也走
+     * 同一条协议任务，形成不可自愈的阻塞。 */
+    printer_pause_set(0U);
 
     /* 回复完成帧 */
     result_data[0] = RESULT_SUCCESS;
@@ -2855,9 +4317,9 @@ static BaseType_t cmd_handler_ota_verify(uint8_t id, uint8_t type, uint8_t seq,
     /* 回复数据: [version 2B 大端] */
     uint8_t resp_data[2];
     if (session_was_valid) {
-        /* 当前硬编码版本 0x0001 */
-        resp_data[0] = 0U;
-        resp_data[1] = 1U;
+        /* 使用 ota.h 中统一宏定义的固件版本号 */
+        resp_data[0] = CB2_FW_VERSION_MAJOR;
+        resp_data[1] = CB2_FW_VERSION_MINOR;
     } else {
         /* 会话无效，版本号填 0 */
         resp_data[0] = 0U;
@@ -2869,5 +4331,51 @@ static BaseType_t cmd_handler_ota_verify(uint8_t id, uint8_t type, uint8_t seq,
     *resp_len = len;
 //    LOG_INFO("[OTA-VERIFY] EXIT: version=%u.%u, resp_len=%u",
 //             resp_data[0], resp_data[1], len);
+    return pdPASS;
+}
+
+/* ======== 0x2A 固件版本查询 (查询, 即时型) ======== */
+
+/*************************************************************************
+*    @brief        固件版本查询处理
+*    @param        id           指令 ID（固定为 0x2A）
+*    @param        type         类型 TP
+*    @param        seq          序列号 SS
+*    @param        content      数据区：无
+*    @param        content_len  数据区长度（期望为 0）
+*    @param        resp_buf     回复帧输出缓冲区
+*    @param        resp_len     输出：回复帧长度
+*    @retval       pdPASS 命令执行成功, pdFAIL 参数无效
+*    @note         回复 type=0x03(FRAME_TYPE_COMPLETE)，data=[MAJOR 1B][MINOR 1B][PATCH 1B]
+*    @author       Code Agent
+*    @date         2026/07/22
+**************************************************************************
+*/
+static BaseType_t cmd_handler_version_query(uint8_t id, uint8_t type, uint8_t seq,
+                                             const uint8_t *content, uint8_t content_len,
+                                             uint8_t *resp_buf, uint16_t *resp_len)
+{
+    uint16_t len;
+    uint8_t  version_data[3];
+
+    (void)type;
+    (void)content;
+    (void)content_len;
+
+    /* 组装版本号：MAJOR / MINOR / PATCH 各 1 字节 */
+    version_data[0] = (uint8_t)CB2_FW_VERSION_MAJOR;
+    version_data[1] = (uint8_t)CB2_FW_VERSION_MINOR;
+    version_data[2] = (uint8_t)CB2_FW_VERSION_PATCH;
+
+    /* 构建完成帧 type=0x03, 目标=IPC */
+    len = frame_build(resp_buf, FRAME_BUF_SIZE,
+                      DEV_ADDR_IPC, id, seq,
+                      FRAME_TYPE_COMPLETE,
+                      version_data, sizeof(version_data));
+    if (len == 0U) {
+        *resp_len = 0U;
+        return pdFAIL;
+    }
+    *resp_len = len;
     return pdPASS;
 }

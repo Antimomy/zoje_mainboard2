@@ -17,11 +17,14 @@ extern "C" {
 /** 自治任务轮询周期 (ms) */
 #define TASK_AUTONOMOUS_PERIOD_MS   10U
 
-/** 缺省振动时长 (ms) */
-#define AUTONOMOUS_VIB_DURATION_MS  1000U
+/** 出针老化模式标志：1=跳过落针检测, 0=正常模式 */
+extern uint8_t g_aging_skip_needle_detect;
 
-/** 落针检测超时 (ms) */
-#define AUTONOMOUS_NEEDLE_DROP_TIMEOUT_MS   30*1000U
+/** 缺省振动时长 (ms) — 2026-11-10 按要求改为原值 1000ms 的 3 倍（=3000ms） */
+#define AUTONOMOUS_VIB_DURATION_MS  3000U
+
+/** 落针检测超时 (ms) — 中断模式下 5s 兜底足矣 */
+#define AUTONOMOUS_NEEDLE_DROP_TIMEOUT_MS   5000U
 
 /** 卡针最大重试次数 */
 #define AUTONOMOUS_JAM_MAX_RETRY    2U
@@ -61,7 +64,7 @@ BaseType_t task_autonomous_init(void);
 /*************************************************************************
 *    @brief        启动领针出针自治流程
 *    @param        cmd_id       关联的指令ID
-*    @param        box_num      目标针盒编号 (0-based, 0=零位)
+*    @param        box_num      目标针盒编号 (0-based, 0=零位, 范围 0~34)
 *    @param        needle_count 出针数量
 *    @retval       pdPASS 流程启动成功
 *    @retval       pdFAIL 流程忙或参数无效
@@ -84,6 +87,11 @@ BaseType_t task_autonomous_start(uint8_t cmd_id, uint8_t seq, uint16_t box_num,
 **************************************************************************
 */
 uint8_t task_autonomous_is_idle(void);
+void task_waste_black_monitor_start(void);
+void task_waste_black_monitor_poll(void);
+void task_waste_black_monitor_stop(void);
+
+void task_autonomous_abort(void);
 
 /*************************************************************************
 *    @brief        获取自治流程当前阶段
@@ -99,7 +107,7 @@ uint8_t task_autonomous_get_stage(void);
 /*************************************************************************
 *    @brief        获取目标针盒编号
 *    @param        None
-*    @retval       目标针盒编号 (0-based, 0~19)
+*    @retval       目标针盒编号 (0-based, 0~34)
 *    @note         线程安全（仅读取内部 static 变量）。
 *    @author       Antimomy
 *    @date         2026/06/24
@@ -128,6 +136,17 @@ uint8_t task_autonomous_get_needle_count(void);
 **************************************************************************
 */
 uint16_t task_autonomous_get_needle_done(void);
+
+/*************************************************************************
+*    @brief        获取上一次完成时的实际出针数
+*    @param        None
+*    @retval       上一次完成/异常时的实际出针数
+*    @note         系统空闲时可通过此函数获取上次忙时的完成针数。
+*    @author       Antimomy
+*    @date         2026/06/29
+**************************************************************************
+*/
+uint16_t task_autonomous_get_last_needle_count(void);
 
 /*************************************************************************
 *    @brief        获取触发 ERROR 的阶段编号
