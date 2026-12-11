@@ -4,7 +4,6 @@
 *    @note        10ms 周期巡检 POS 电机状态，在协议层与电机驱动之间做桥接。
 *                负责:
 *                1. 周期性调用 motor_pos_poll() 更新电机状态机
-*                2. 周期性调用 limit_switch_poll() 更新全局限位消抖
 *                3. 检测电机完成(DONE)/超时(TIMEOUT)/故障(FAULT)并异步上报
 *                4. 向 cmd_dispatch 暴露统一的电机控制 API
 *    @author      Antimomy
@@ -22,7 +21,6 @@
 #include "cmd_dispatch.h"
 #include "task_rs485_tx.h"
 #include "frame_builder.h"
-#include "limit_switch.h"
 #include "motor_config.h"
 #include "motor_joy.h"
 #include "motor_pos.h"
@@ -128,27 +126,6 @@ static uint8_t g_zdt1_notify_pending = 0U;
 /** ZDT CH1 上一次巡检状态 */
 static uint8_t g_zdt1_prev_state = (uint8_t)MODBUS_ZDT_IDLE;
 
-/* ======== 系统上电归位状态 ======== */
-
-/*************************************************************************
-*    @brief        归位步骤枚举
-*    @note         HOMING_INIT → POS 限位1 → JOY 限位1 → DONE
-*                 任何步骤超时/故障进入 HOMING_FAULT，跳过后继续常规巡检
-*    @author       Antimomy
-*    @date         2026/06/26
-**************************************************************************
-*/
-typedef enum {
-    HOMING_INIT        = 0,  /* 初始状态：等待启动 POS */
-    HOMING_POS_LIMIT1  = 1,  /* POS 电机正转至限位1（PE4） */
-    HOMING_JOY_LIMIT1  = 2,  /* JOY 电机正转至限位1（PC2） */
-    HOMING_DONE        = 3,  /* 归位完成 */
-    HOMING_FAULT       = 4   /* 归位失败（超时或限位异常） */
-} homing_step_t;
-
-/** 归位状态机当前步骤 */
-static homing_step_t g_homing_step = HOMING_INIT;
-
 /* ======== 全局变量 ======== */
 
 /* ---- POS 往返测试内部状态 ---- */
@@ -179,7 +156,6 @@ motor_vib_t g_motor_vib;
 *    @retval       None
 *    @note         10ms 定时周期：
 *                  1. motor_pos_poll() -- 更新 POS 电机限位消抖和超时保护
-*                  2. limit_switch_poll() -- 更新全部 8 路传感器消抖状态
 *                  3. motor_ctrl_check_and_notify() -- 检测状态变更并异步上报
 *    @author       Antimomy
 *    @date         2026/05/29
@@ -280,7 +256,7 @@ static void motor_ctrl_check_zdt1_notify(void);
 *    @note         初始化步骤:
 *                  1. 注入 GPIO 回调并初始化电机实例（超时已禁用）
 *                  2. 创建 FreeRTOS 任务 (pri=4, stack=1024B)
-*                  必须在 bsp_gpio_init() 和 limit_switch_init() 之后调用。
+*                  必须在 bsp_gpio_init() 之后调用。
 *    @author       Antimomy
 *    @date         2026/05/29
 **************************************************************************
@@ -393,8 +369,6 @@ BaseType_t motor_ctrl_start_pos(uint8_t cmd_id, uint16_t round_trips)
     /* 状态已在 motor_pos_start_forward 内部设置，此处覆盖往返通知 */
     g_motor_pos.state              = MOTOR_POS_RUNNING_FORWARD;
     g_motor_pos.tick_counter       = 0U;
-    g_motor_pos.limit1_db_cnt      = 0U;
-    g_motor_pos.limit2_db_cnt      = 0U;
 
     /* 记录上下文，用于后续异步完成通知 */
     g_pending_cmd_id = cmd_id;
@@ -554,7 +528,6 @@ motor_pos_state_t motor_ctrl_get_pos_state(void)
 *                  每个周期依次执行：
 *                  1. motor_pos_poll() → POS 电机状态机更新
 *                     （内部完成限位消抖、超时保护、双限位故障检测）
-*                  2. limit_switch_poll() → 全局 8 路传感器消抖更新
 *                  3. motor_ctrl_check_and_notify() → 检测状态变更并异步上报
 *    @author       Antimomy
 *    @date         2026/05/29
@@ -565,90 +538,6 @@ static void task_motor_ctrl_run(void *pvParameters)
     uint16_t cycle = 0U;
 
     (void)pvParameters;
-
-    /* ===================================================================
-     * 系统上电归位序列
-     *
-     * 在进入常规 10ms 巡检循环前，依次将 POS 和 JOY 电机驱动至各自的
-     * 固定延时 2 秒完成每个动作，不依赖限位输入。
-     *
-     * 顺序：先 POS 正转 2 秒，再 JOY 正转 2 秒。
-     * =================================================================== */
-    g_homing_step = HOMING_INIT;
-
-    for (;;) {
-        vTaskDelay(pdMS_TO_TICKS(TASK_MOTOR_CTRL_PERIOD_MS));
-
-        /* 更新全局限位开关消抖状态 */
-        limit_switch_poll();
-        /* PC2/Joy LIMIT1 无 EXTI，启动归位前也保持 10 ms 轮询采样。 */
-        motor_joy_poll(&g_motor_joy);
-
-        switch (g_homing_step) {
-        case HOMING_INIT:
-            /* 启动 POS 正转，固定运行 2 秒 */
-            motor_pos_start_forward(&g_motor_pos);
-            g_homing_step = HOMING_POS_LIMIT1;
-            LOG_INFO("[HOMING] POS forward timed start (2s)");
-            break;
-
-        case HOMING_POS_LIMIT1:
-            /* 巡检 POS 固定延时状态机 */
-            motor_pos_poll(&g_motor_pos);
-
-            if (g_motor_pos.state == MOTOR_POS_DONE) {
-                /* POS 延时完成 → 停止并回到 IDLE */
-                motor_pos_stop(&g_motor_pos);
-                LOG_INFO("[HOMING] POS 2s elapsed");
-
-                /* 启动 JOY 单程正转 2 秒 */
-                motor_joy_forward_to_limit(&g_motor_joy, MOTOR_JOY_DEFAULT_TIMEOUT);
-                g_homing_step = HOMING_JOY_LIMIT1;
-
-            } else if ((g_motor_pos.state == MOTOR_POS_TIMEOUT)
-                    || (g_motor_pos.state == MOTOR_POS_FAULT)) {
-                /* POS 超时或限位异常 */
-                LOG_INFO("[HOMING] POS failed: state=%d",
-                         (int)g_motor_pos.state);
-                g_homing_step = HOMING_FAULT;
-            } else if (g_motor_pos.state == MOTOR_POS_IDLE) {
-                /* POS 被外部停止（stop/brake），归零失败 */
-                LOG_INFO("[HOMING] POS externally stopped (IDLE), homing fault");
-                g_homing_step = HOMING_FAULT;
-            }
-            break;
-
-        case HOMING_JOY_LIMIT1:
-            if (g_motor_joy.state == MOTOR_JOY_DONE) {
-                motor_joy_stop(&g_motor_joy);
-                LOG_INFO("[HOMING] JOY 2s elapsed, homing complete");
-                g_homing_step = HOMING_DONE;
-
-            } else if ((g_motor_joy.state == MOTOR_JOY_TIMEOUT)
-                    || (g_motor_joy.state == MOTOR_JOY_FAULT)) {
-                motor_joy_brake(&g_motor_joy);
-                LOG_INFO("[HOMING] JOY LIMIT1 failed: state=%d",
-                         (int)g_motor_joy.state);
-                g_homing_step = HOMING_FAULT;
-            } else if (g_motor_joy.state == MOTOR_JOY_IDLE) {
-                /* JOY 被外部停止（stop/brake），归零失败 */
-                motor_joy_brake(&g_motor_joy);
-                LOG_INFO("[HOMING] JOY externally stopped (IDLE), homing fault");
-                g_homing_step = HOMING_FAULT;
-            }
-            break;
-
-        case HOMING_DONE:
-        case HOMING_FAULT:
-        default:
-            break;
-        }
-
-        /* 归位完成或失败 → 跳出，进入常规主循环 */
-        if ((g_homing_step == HOMING_DONE) || (g_homing_step == HOMING_FAULT)) {
-            break;
-        }
-    }
 
     /* ===================================================================
      * 常规 10ms 巡检循环
@@ -666,9 +555,6 @@ static void task_motor_ctrl_run(void *pvParameters)
 
         /* 3. 巡检 VIB 电机状态机 */
         motor_vib_poll(&g_motor_vib);
-
-        /* 4. 巡检全局限位开关模块 */
-        limit_switch_poll();
 
         /* 5. 检测状态变更并异步上报通知帧 */
         motor_ctrl_check_and_notify();

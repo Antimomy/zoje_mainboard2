@@ -5,7 +5,6 @@
 #include "bsp_iwdg.h"
 #include "bsp_rtt_log.h"
 #include "frame_builder.h"
-#include "limit_switch.h"
 #include "modbus_zdt.h"
 #include "motor_config.h"
 #include "ota.h"
@@ -3090,13 +3089,13 @@ static BaseType_t cmd_handler_vib_duration_cfg(uint8_t id, uint8_t type, uint8_t
 *    @param        resp_buf     回复帧输出缓冲区
 *    @param        resp_len     输出：回复帧长度
 *    @retval       pdPASS 命令执行成功, pdFAIL 参数无效
-*    @note         查询全部 8 路传感器状态：
+*    @note         查询 4 路功能传感器状态：
 *                  bit0=TT_DET(PD0), bit1=BOX_DET(PD1), bit2=BOX_ZERO(PD2), bit3=Needle_DET(PD3)
-*                  bit4=POS_LIM1(PE4), bit5=POS_LIM2(PE5), bit6=JOY_LIM1(PC2), bit7=JOY_LIM2(PC3)
+*                  bit4–7 保留，固定为 0
 *                  1=触发/导通, 0=未触发
 *    @author       Antimomy
 *    @date         2026/06/02
-*    @date         2026/06/11 CHG-025: 补全传感器状态查询实现，接入 sensor_input + limit_switch
+*    @date         2026/06/11 CHG-025: 补全传感器状态查询实现，接入 sensor_input
 **************************************************************************
 */
 static BaseType_t cmd_handler_sensor_query(uint8_t id, uint8_t type, uint8_t seq,
@@ -3126,19 +3125,7 @@ static BaseType_t cmd_handler_sensor_query(uint8_t id, uint8_t type, uint8_t seq
         sensor_status |= (1U << 3U);
     }
 
-    /* 读取 4 路电机限位开关状态（PE4/PE5/PC2/PC3） */
-    if (limit_switch_is_triggered(LIMIT_SWITCH_POS_LIMIT1) != 0U) {
-        sensor_status |= (1U << 4U);  /* bit4: POS_LIMIT1 */
-    }
-    if (limit_switch_is_triggered(LIMIT_SWITCH_POS_LIMIT2) != 0U) {
-        sensor_status |= (1U << 5U);  /* bit5: POS_LIMIT2 */
-    }
-    if (limit_switch_is_triggered(LIMIT_SWITCH_JOY_LIMIT1) != 0U) {
-        sensor_status |= (1U << 6U);  /* bit6: JOY_LIMIT1 */
-    }
-    if (limit_switch_is_triggered(LIMIT_SWITCH_JOY_LIMIT2) != 0U) {
-        sensor_status |= (1U << 7U);  /* bit7: JOY_LIMIT2 */
-    }
+    /* bit4–7 保留，固定为 0。 */
 
     /* 回复完成帧，数据区 1 字节传感器状态位掩码 */
     len = frame_build_complete(resp_buf, FRAME_BUF_SIZE, id, seq,

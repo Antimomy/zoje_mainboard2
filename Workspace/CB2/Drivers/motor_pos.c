@@ -1,24 +1,9 @@
 #include "motor_pos.h"
 
 #include "servo_pwm.h"
-#include "bsp_exti.h"
-#include "bsp_gpio.h"
 #include "bsp_rtt_log.h"
 
-#include "gd32f30x.h"
-
-/* ======== 常量定义 ======== */
-
-/*
- * 限位开关有效电平定义
- * 光耦隔离输入: GPIO LOW(0) = 光耦导通 = 限位触发
- * 此约定与 CB1 一致 (REQ-JZB1-PER-008)
- */
-#define MOTOR_POS_LIMIT_ACTIVE    0U
-
 /* ======== 私有函数声明 ======== */
-
-static void motor_pos_read_limits(motor_pos_t *motor);
 
 static void motor_pos_transition_to(motor_pos_t *motor, motor_pos_state_t new_state);
 
@@ -29,7 +14,7 @@ static void motor_pos_transition_to(motor_pos_t *motor, motor_pos_state_t new_st
 *    @param        motor      电机控制实例指针
 *    @param        timeout_ms 限位超时时间 (ms)，0 表示禁用超时
 *    @retval       None
-*    @note         初始化后舵机处于中位安全位置 (45度/1500us)，状态为 IDLE；动作固定2秒
+*    @note         初始化后舵机处于释放位置 (90度/2000us)，状态为 IDLE；动作固定2秒
 *                 必须先调用 servo_pwm_init() 完成 TIMER1 PWM 初始化
 *    @author       Code Agent
 *    @date         2026/07/20
@@ -41,15 +26,11 @@ void motor_pos_init(motor_pos_t *motor, uint16_t timeout_ms)
         return;
     }
 
-    /* 设置舵机到安全中位位置 */
-    servo_pos_set_pulse_us(SERVO_PWM_CENTER_PULSE_US);
+    /* 上电默认停在释放位，避免中位位置与转盘针盒干涉 */
+    servo_pos_set_pulse_us(SERVO_PWM_DEG_TO_US(MOTOR_POS_ANGLE_REVERSE));
 
     motor->state              = MOTOR_POS_IDLE;
     motor->tick_counter       = 0U;
-    motor->limit1_db_cnt      = 0U;
-    motor->limit2_db_cnt      = 0U;
-    motor->limit1_state       = 0U;
-    motor->limit2_state       = 0U;
 
     /* POS 动作时长固定为 2 秒；保留 timeout_ms 参数兼容旧调用。 */
     (void)timeout_ms;
@@ -96,8 +77,6 @@ void motor_pos_set_angle(motor_pos_t *motor, uint8_t angle_deg)
 
     motor->tick_counter  = 0U;
     motor->timeout_ticks = MOTOR_POS_MOVE_DELAY_TICKS;
-    motor->limit1_db_cnt = 0U;
-    motor->limit2_db_cnt = 0U;
 
     LOG_INFO("[POS] set_angle: %u deg -> %u us, direction=%s, running for %ums",
              (unsigned int)angle_deg, (unsigned int)pulse_us,
@@ -136,8 +115,6 @@ void motor_pos_start_forward(motor_pos_t *motor)
     motor_pos_transition_to(motor, MOTOR_POS_RUNNING_FORWARD);
     motor->tick_counter  = 0U;
     motor->timeout_ticks = MOTOR_POS_MOVE_DELAY_TICKS;
-    motor->limit1_db_cnt = 0U;
-    motor->limit2_db_cnt = 0U;
 
     LOG_INFO("[POS] forward: angle=%u deg -> %u us, timed %ums",
              (unsigned int)MOTOR_POS_ANGLE_FORWARD, (unsigned int)pulse_us,
@@ -175,8 +152,6 @@ void motor_pos_start_reverse(motor_pos_t *motor)
     motor_pos_transition_to(motor, MOTOR_POS_RUNNING_REVERSE);
     motor->tick_counter  = 0U;
     motor->timeout_ticks = MOTOR_POS_MOVE_DELAY_TICKS;
-    motor->limit1_db_cnt = 0U;
-    motor->limit2_db_cnt = 0U;
 
     LOG_INFO("[POS] reverse: angle=%u deg -> %u us, timed %ums",
              (unsigned int)MOTOR_POS_ANGLE_REVERSE, (unsigned int)pulse_us,
@@ -200,8 +175,6 @@ void motor_pos_stop(motor_pos_t *motor)
 
     motor_pos_transition_to(motor, MOTOR_POS_IDLE);
     motor->tick_counter       = 0U;
-    motor->limit1_db_cnt      = 0U;
-    motor->limit2_db_cnt      = 0U;
 }
 
 /*************************************************************************
@@ -223,8 +196,6 @@ void motor_pos_brake(motor_pos_t *motor)
 
     motor_pos_transition_to(motor, MOTOR_POS_IDLE);
     motor->tick_counter       = 0U;
-    motor->limit1_db_cnt      = 0U;
-    motor->limit2_db_cnt      = 0U;
 }
 
 /*************************************************************************
@@ -251,8 +222,7 @@ void motor_pos_set_timeout_ms(motor_pos_t *motor, uint16_t timeout_ms)
 *    @brief        周期轮询函数
 *    @param        motor 电机控制实例指针
 *    @retval       None
-*    @note         由 Task_MotorCtrl 每 10ms 调用一次。限位只采样供兼容查询接口，
-*                 不参与完成或故障判定；运行满固定2秒后进入 DONE。
+*    @note         由 Task_MotorCtrl 每 10ms 调用一次，运行满固定 2 秒后进入 DONE。
 *    @author       Code Agent
 *    @date         2026/07/20
 **************************************************************************
@@ -263,30 +233,12 @@ void motor_pos_poll(motor_pos_t *motor)
         return;
     }
 
-    /* EXTI 加速：限位中断已触发，立即读 GPIO 确认，加速消抖 */
-    if (g_limit_pos1_irq_flag != 0U) {
-        g_limit_pos1_irq_flag = 0U;
-        if (gpio_input_bit_get(BSP_POS_LIMIT1_PORT, BSP_POS_LIMIT1_PIN) == RESET) {
-            motor->limit1_db_cnt = MOTOR_POS_DEBOUNCE_TICKS;
-        }
-    }
-    if (g_limit_pos2_irq_flag != 0U) {
-        g_limit_pos2_irq_flag = 0U;
-        if (gpio_input_bit_get(BSP_POS_LIMIT2_PORT, BSP_POS_LIMIT2_PIN) == RESET) {
-            motor->limit2_db_cnt = MOTOR_POS_DEBOUNCE_TICKS;
-        }
-    }
-
     /* 仅在运行状态下执行巡检 */
     if ((motor->state != MOTOR_POS_RUNNING_FORWARD)
         && (motor->state != MOTOR_POS_RUNNING_REVERSE)) {
         return;
     }
 
-    /* 步骤 1 & 2: 读取并消抖限位开关 */
-    motor_pos_read_limits(motor);
-
-    /* 限位只保留状态采样供旧查询接口使用，不参与动作结束或故障判定。 */
     motor->tick_counter++;
     if (motor->tick_counter >= MOTOR_POS_MOVE_DELAY_TICKS) {
         LOG_INFO("[POS] %s timed done after %ums",
@@ -314,31 +266,6 @@ motor_pos_state_t motor_pos_get_state(motor_pos_t *motor)
     return motor->state;
 }
 
-/*************************************************************************
-*    @brief        查询指定限位是否已触发（消抖后稳定值）
-*    @param        motor 电机控制实例指针
-*    @param        limit 限位编号
-*    @retval       1 = 限位已触发
-*    @retval       0 = 限位未触发 或 参数无效
-*    @note         调用前必须先周期性调用 motor_pos_poll() 更新消抖状态
-*    @author       Code Agent
-*    @date         2026/07/20
-**************************************************************************
-*/
-uint8_t motor_pos_is_limit_triggered(motor_pos_t *motor, motor_pos_limit_t limit)
-{
-    if (motor == NULL) {
-        return 0U;
-    }
-
-    if (limit == MOTOR_POS_LIMIT_OPEN) {
-        return (motor->limit1_db_cnt >= MOTOR_POS_DEBOUNCE_TICKS) ? 1U : 0U;
-    } else if (limit == MOTOR_POS_LIMIT_CLOSE) {
-        return (motor->limit2_db_cnt >= MOTOR_POS_DEBOUNCE_TICKS) ? 1U : 0U;
-    }
-
-    return 0U;
-}
 
 /* ======== 私有函数实现 ======== */
 
@@ -352,45 +279,6 @@ static void motor_pos_transition_to(motor_pos_t *motor, motor_pos_state_t new_st
     motor->state = new_state;
 }
 
-/*************************************************************************
-*    @brief        读取并消抖两路限位开关
-*    @param        motor 电机控制实例指针
-*    @retval       None
-*    @note         PE4 (开门限位): limit1_db_cnt, limit1_state
-*                 PE5 (关门限位): limit2_db_cnt, limit2_state
-*    @author       Code Agent
-*    @date         2026/07/20
-**************************************************************************
-*/
-static void motor_pos_read_limits(motor_pos_t *motor)
-{
-    uint8_t raw1;
-    uint8_t raw2;
-
-    /* 读取原始 GPIO 状态 */
-    raw1 = (gpio_input_bit_get(BSP_POS_LIMIT1_PORT, BSP_POS_LIMIT1_PIN) == RESET) ? 0U : 1U;
-    raw2 = (gpio_input_bit_get(BSP_POS_LIMIT2_PORT, BSP_POS_LIMIT2_PIN) == RESET) ? 0U : 1U;
-
-    /* PE4 消抖: raw == ACTIVE(0) -> 累加消抖计数, 否则清零 */
-    if (raw1 == MOTOR_POS_LIMIT_ACTIVE) {
-        if (motor->limit1_db_cnt < MOTOR_POS_DEBOUNCE_TICKS) {
-            motor->limit1_db_cnt++;
-        }
-    } else {
-        motor->limit1_db_cnt = 0U;
-    }
-    motor->limit1_state = raw1;
-
-    /* PE5 消抖 */
-    if (raw2 == MOTOR_POS_LIMIT_ACTIVE) {
-        if (motor->limit2_db_cnt < MOTOR_POS_DEBOUNCE_TICKS) {
-            motor->limit2_db_cnt++;
-        }
-    } else {
-        motor->limit2_db_cnt = 0U;
-    }
-    motor->limit2_state = raw2;
-}
 
 /*************************************************************************
 *    @brief        检查运行超时

@@ -23,15 +23,6 @@
 /** PD3 EXTI 待处理下降沿数量 */
 volatile uint16_t g_needle_det_irq_count = 0U;
 
-/** PE4 EXTI 下降沿中断标志 -- POS 限位1 (开门限位) */
-volatile uint8_t g_limit_pos1_irq_flag = 0U;
-
-/** PE5 EXTI 下降沿中断标志 -- POS 限位2 (关门限位) */
-volatile uint8_t g_limit_pos2_irq_flag = 0U;
-
-/** PC3 EXTI 下降沿中断标志 -- JOY 限位2 (反转限位，与 PD3 共用 EXTI3) */
-volatile uint8_t g_limit_joy2_irq_flag = 0U;
-
 /* PD1/PD2 双传感器窗口配对状态（EXTI ISR/回零任务写，回零任务读）。 */
 #define BSP_EXTI_BOX_PAIR_NONE          0U
 #define BSP_EXTI_BOX_PAIR_PD1           1U
@@ -168,11 +159,7 @@ static void bsp_exti_pd4_init(void)
 *    @brief        把 EXTI4 端口源还原到 PE4（POS 限位1）
 *    @param        None
 *    @retval       None
-*    @note         CHG-051 §3.3。PE4 必须逐字还原为 IN_FLOATING + OSPEED_50MHZ，
-*                  与 bsp_exti_limits_init() 完全一致。
-*                  禁止为「与 PD4 对称」改成 GPIO_MODE_IPU —— 限位是安全相关
-*                  输入，浮空改上拉会改变触发门限（§3.3 / §8.1 第 3 条）。
-*                  禁止在 ISR 内调用。
+*    @note         退出黑标模式后停用 EXTI4。禁止在 ISR 内调用。
 *    @author       Code Agent
 *    @date         2026/11/12
 **************************************************************************
@@ -189,13 +176,9 @@ static void bsp_exti_pe4_restore(void)
     g_blk_t_fall_ms = 0U;
     g_blk_w2_ms = 0xFFFFU;
 
-    /* 必须与 bsp_exti_limits_init() 中 PE4 的配置逐字一致 */
-    gpio_init(BSP_POS_LIMIT1_PORT, GPIO_MODE_IN_FLOATING, GPIO_OSPEED_50MHZ,
-              BSP_POS_LIMIT1_PIN);
-
+    exti_interrupt_disable(EXTI_4);
     gpio_exti_source_select(GPIO_PORT_SOURCE_GPIOE, GPIO_PIN_SOURCE_4);
-    exti_init(EXTI_4, EXTI_INTERRUPT, EXTI_TRIG_FALLING);
-    nvic_irq_enable(EXTI4_IRQn, 5U, 0U);
+    exti_interrupt_flag_clear(EXTI_4);
 }
 
 /* ======== 公有函数实现 ======== */
@@ -230,50 +213,6 @@ void bsp_exti_needle_det_init(void)
 
     /* 配置 NVIC：PRE4_SUB0 分组下 pri=5 => NVIC=0x50，等于 configMAX_SYSCALL */
     nvic_irq_enable(EXTI3_IRQn, 5U, 0U);
-}
-
-/*************************************************************************
-*    @brief        初始化限位开关 EXTI 中断（PE4/PE5/PC3）
-*    @param        None
-*    @retval       None
-*    @note         配置 PE4→EXTI4, PE5→EXTI5 和 PC3→EXTI3（与 PD3 共用）。
-*                  PC2/Joy LIMIT1 保持 GPIO 输入，由 motor_joy_poll 每 10 ms 轮询；
-*                  EXTI2 固定给 PD2 零位传感器，PD1 固定给 EXTI1。
-*                  必须在 bsp_gpio_init() 之后调用。
-*    @author       Code Agent
-*    @date         2026/07/10
-**************************************************************************
-*/
-void bsp_exti_limits_init(void)
-{
-    /* 使能 GPIOE、GPIOC 和 AFIO 时钟 */
-    rcu_periph_clock_enable(RCU_GPIOE);
-    rcu_periph_clock_enable(RCU_GPIOC);
-    rcu_periph_clock_enable(RCU_AF);
-
-    /* PE4/PE5 配置为浮空输入（光耦输出，外部已有上拉） */
-    gpio_init(GPIOE, GPIO_MODE_IN_FLOATING, GPIO_OSPEED_50MHZ,
-              GPIO_PIN_4 | GPIO_PIN_5);
-
-    /* PC2/PC3 配置为浮空输入 */
-    gpio_init(GPIOC, GPIO_MODE_IN_FLOATING, GPIO_OSPEED_50MHZ,
-              GPIO_PIN_2 | GPIO_PIN_3);
-
-    /* ======== PE4 → EXTI4: POS LIMIT1 (开门限位) ======== */
-    gpio_exti_source_select(GPIO_PORT_SOURCE_GPIOE, GPIO_PIN_SOURCE_4);
-    exti_init(EXTI_4, EXTI_INTERRUPT, EXTI_TRIG_FALLING);
-    exti_interrupt_flag_clear(EXTI_4);
-    nvic_irq_enable(EXTI4_IRQn, 5U, 0U);
-
-    /* ======== PE5 → EXTI5: POS LIMIT2 (关门限位) ======== */
-    gpio_exti_source_select(GPIO_PORT_SOURCE_GPIOE, GPIO_PIN_SOURCE_5);
-    exti_init(EXTI_5, EXTI_INTERRUPT, EXTI_TRIG_FALLING);
-    exti_interrupt_flag_clear(EXTI_5);
-    nvic_irq_enable(EXTI5_9_IRQn, 5U, 0U);
-
-    /* PC3 的 EXTI3 配置保留在 bsp_exti_needle_det_init() 中（PD3 已占用 EXTI3）。
-     * PC3 限位电平在 EXTI3_IRQHandler 中附加检查。PC2 只轮询，不绑定 EXTI。
-     */
 }
 
 /*************************************************************************
@@ -646,9 +585,7 @@ void bsp_exti_switch_to_pd4(void)
 *    @retval       None
 *    @note         CHG-051 §3.2 / §4.4。任何离开黑块模式的出口都必须调用本函数
 *                  （通过 / 判据不符 / 搜索超时 / 停稳结束 / 0xF0 急停）。
-*                  内部先判 g_exti4_owner：未切到过 PD4 时直接返回，避免无谓
-*                  重配 PE4 并清掉一次真实限位沿（§3.7 B-6 的调用条件在此收口，
-*                  调用方无需另读归属标志）。
+*                  内部先判 g_exti4_owner：未切到过 PD4 时直接返回，退出时停用 EXTI4。
 *                  禁止在 ISR 内调用。
 *    @author       Code Agent
 *    @date         2026/11/12
@@ -661,7 +598,7 @@ void bsp_exti_switch_to_pe4(void)
     }
 
     bsp_exti_pe4_restore();
-    LOG_INFO("[EXTI4] -> PE4 (pos limit1)");
+    LOG_INFO("[EXTI4] black mark disabled");
 }
 
 /*************************************************************************
@@ -741,17 +678,6 @@ void EXTI3_IRQHandler(void)
                 g_needle_det_irq_count++;
             }
         }
-
-        /* PC3: JOY LIMIT2 -- 与 PD3 共用 EXTI Line 3
-         *
-         * 注意：GD32F30x 的每个 EXTI Line 只能连接一个 GPIO 引脚，
-         * PD3 已占用 EXTI3（由 bsp_exti_needle_det_init 配置）。
-         * PC3 无法独立触发 EXTI3 中断，因此在 PD3 触发时附加检查 PC3 电平。
-         * PC3 限位的 EXTI 加速为主要依赖 10ms 轮询 + 此处的附加检测。
-         */
-        if (gpio_input_bit_get(BSP_JOY_LIMIT2_PORT, BSP_JOY_LIMIT2_PIN) == RESET) {
-            g_limit_joy2_irq_flag = 1U;
-        }
     }
 }
 
@@ -800,11 +726,7 @@ void EXTI2_IRQHandler(void)
 *    @brief        EXTI Line 4 中断服务函数
 *    @param        None
 *    @retval       None
-*    @note         CHG-051 §3.2 / §3.7 B-1：EXTI4 由 PE4(POS 限位1) 与 PD4(黑块)
-*                  分时复用，GD32F30x 每条 EXTI Line 只能绑一个引脚，故必须先
-*                  清标志，再按 g_exti4_owner 判别归属，最后才按对应引脚电平判别。
-*                  未做归属判别时，PD4 的下降沿会把 g_limit_pos1_irq_flag 误置 1。
-*                  消抖在 motor_pos_poll() 中完成。
+*    @note         EXTI4 只在 PD4 黑标模式下处理窗口边沿。
 *    @author       Code Agent
 *    @date         2026/11/12
 **************************************************************************
@@ -814,12 +736,7 @@ void EXTI4_IRQHandler(void)
     if (exti_interrupt_flag_get(EXTI_4) != RESET) {
         exti_interrupt_flag_clear(EXTI_4);
 
-        if (g_exti4_owner == 0U) {
-            /* PE4: POS 限位1 (开门限位) */
-            if (gpio_input_bit_get(BSP_POS_LIMIT1_PORT, BSP_POS_LIMIT1_PIN) == RESET) {
-                g_limit_pos1_irq_flag = 1U;
-            }
-        } else {
+        if (g_exti4_owner != 0U) {
             /* PD4: 黑块窗口边沿 —— 双边沿触发（§4.2 D-1）。
              * 下降沿：进入低电平窗口，记录时刻；上升沿：离开窗口，算宽度。
              * 宽度必须在边沿时刻测量（§4.2 D-2），不能交给 10 ms 轮询。
@@ -839,27 +756,6 @@ void EXTI4_IRQHandler(void)
             } else {
                 /* 无配对下降沿的上升沿：丢弃，不产生窗口 */
             }
-        }
-    }
-}
-
-/*************************************************************************
-*    @brief        EXTI Lines 5-9 中断服务函数（仅处理 EXTI5）
-*    @param        None
-*    @retval       None
-*    @note         由 PE5 (POS LIMIT2/关门限位) 下降沿触发，仅置位 g_limit_pos2_irq_flag。
-*                  EXTI5-9 共用此 Handler，只处理 Line 5。
-*                  消抖在 motor_pos_poll() 中完成。
-*    @author       Code Agent
-*    @date         2026/07/10
-**************************************************************************
-*/
-void EXTI5_9_IRQHandler(void)
-{
-    if (exti_interrupt_flag_get(EXTI_5) != RESET) {
-        exti_interrupt_flag_clear(EXTI_5);
-        if (gpio_input_bit_get(BSP_POS_LIMIT2_PORT, BSP_POS_LIMIT2_PIN) == RESET) {
-            g_limit_pos2_irq_flag = 1U;
         }
     }
 }

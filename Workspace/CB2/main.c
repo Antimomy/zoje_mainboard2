@@ -10,7 +10,6 @@
 #include "FreeRTOS.h"
 #include "timers.h"
 
-#include "limit_switch.h"
 #include "printer_dp900.h"
 #include "rs485_multi.h"
 #include "sensor_input.h"
@@ -77,9 +76,8 @@ void vApplicationIdleHook(void)
 *                     (帧解析 + 环形缓冲区消费，内部创建帧消息队列)
 *                  8. task_protocol_init() 协议处理任务创建
 *                     (帧验证 + 命令分派 + 回复发送)
-*                  9. limit_switch_init() 限位开关模块初始化
 *                  10. task_motor_ctrl_init() 电机控制任务创建
-*                     (10ms周期，内部调用 limit_switch_poll() + 电机状态机)
+*                     (10ms周期，内部调用 电机状态机巡检)
 *                  11. vTaskStartScheduler() FreeRTOS 调度器启动
 *    @author       Antimomy
 *    @date         2026/05/29
@@ -278,9 +276,6 @@ int main(void)
     /* 第2.5阶段：PD3 EXTI 下降沿中断初始化 -- 落针检测替代轮询 */
     bsp_exti_needle_det_init();
 
-    /* 第2.6阶段：限位开关 EXTI 初始化；PC2/Joy LIMIT1 保留10ms轮询 */
-    bsp_exti_limits_init();
-
     /* 第2.7阶段：PD1/PD2 固定 EXTI1/2 下降沿与 DWT 高分辨率时基 */
     if (bsp_exti_box_sensor_init() == 0U) {
         LOG_ERROR("[BOOT] Box sensor DWT timebase unavailable; dual-home start will be rejected");
@@ -362,10 +357,6 @@ int main(void)
         while (1) {
         }
     }
-    bsp_iwdg_feed();
-
-    /* 第10阶段：限位开关模块初始化 */
-    limit_switch_init(0U);
     bsp_iwdg_feed();
 
     /* 第11阶段：电机控制任务初始化 */

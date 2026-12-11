@@ -77,13 +77,13 @@ static void bsp_gpio_motor_init(void)
 */
 static void bsp_gpio_sensor_init(void)
 {
-    /* POS 限位: PE4, PE5 -- 带上拉，低电平有效（触发=GND） */
-    gpio_init(BSP_POS_LIMIT1_PORT, GPIO_MODE_IPU, GPIO_OSPEED_50MHZ, BSP_POS_LIMIT1_PIN);
-    gpio_init(BSP_POS_LIMIT2_PORT, GPIO_MODE_IPU, GPIO_OSPEED_50MHZ, BSP_POS_LIMIT2_PIN);
+    /* PE4/PE5 保留为浮空输入 */
+    gpio_init(BSP_POS_LIMIT1_PORT, GPIO_MODE_IN_FLOATING, GPIO_OSPEED_50MHZ, BSP_POS_LIMIT1_PIN);
+    gpio_init(BSP_POS_LIMIT2_PORT, GPIO_MODE_IN_FLOATING, GPIO_OSPEED_50MHZ, BSP_POS_LIMIT2_PIN);
 
-    /* JOY 限位: PC2, PC3 -- 带上拉，低电平有效（触发=GND） */
-    gpio_init(BSP_JOY_LIMIT1_PORT, GPIO_MODE_IPU, GPIO_OSPEED_50MHZ, BSP_JOY_LIMIT1_PIN);
-    gpio_init(BSP_JOY_LIMIT2_PORT, GPIO_MODE_IPU, GPIO_OSPEED_50MHZ, BSP_JOY_LIMIT2_PIN);
+    /* PC2/PC3 保留为浮空输入 */
+    gpio_init(BSP_JOY_LIMIT1_PORT, GPIO_MODE_IN_FLOATING, GPIO_OSPEED_50MHZ, BSP_JOY_LIMIT1_PIN);
+    gpio_init(BSP_JOY_LIMIT2_PORT, GPIO_MODE_IN_FLOATING, GPIO_OSPEED_50MHZ, BSP_JOY_LIMIT2_PIN);
 
     /* 功能传感器: PD0(探针位置), PD1(盒子位置), PD2(盒子零点), PD3(针检测) */
     /* TODO: PD0~PD3 可能也需要上拉，待硬件确认传感器类型后调整 */

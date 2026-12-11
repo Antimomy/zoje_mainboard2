@@ -26,10 +26,6 @@ extern "C" {
 #define SENSOR_BIT_NEEDLE_DET   (1U << 3)  /* PD3: 落针检测 */
 
 /* 电机限位状态位 (bit 4~7, 对应 PE4/PE5/PC2/PC3) */
-#define SENSOR_BIT_POS_LIMIT1   (1U << 4)  /* PE4: POS 电机限位1（开门） */
-#define SENSOR_BIT_POS_LIMIT2   (1U << 5)  /* PE5: POS 电机限位2（关门） */
-#define SENSOR_BIT_JOY_LIMIT1   (1U << 6)  /* PC2: JOY 电机限位1 */
-#define SENSOR_BIT_JOY_LIMIT2   (1U << 7)  /* PC3: JOY 电机限位2 */
 
 /* ======== 函数声明 ======== */
 
@@ -40,8 +36,8 @@ extern "C" {
 *    @retval       pdFAIL 任务创建失败
 *    @note         创建 FreeRTOS 任务 "Task_Sensor" (pri=2, stack=512B)。
 *                  该任务以 10ms 周期轮询 sensor_input_poll() 更新消抖状态，
-*                  并将全部 8 路传感器状态缓存为位掩码供其他任务查询。
-*                  必须在 sensor_input_init() 和 limit_switch_init() 之后、
+*                  并将4 路功能传感器状态缓存为位掩码供其他任务查询。
+*                  必须在 sensor_input_init() 之后、
 *                  FreeRTOS 调度器启动前调用。
 *    @author       Antimomy
 *    @date         2026/05/29

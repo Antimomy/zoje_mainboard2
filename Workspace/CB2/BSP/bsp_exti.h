@@ -14,15 +14,6 @@ extern "C" {
 /** PD3 EXTI Line 3 待处理下降沿数量，由 ISR 累加，自治任务批量消费 */
 extern volatile uint16_t g_needle_det_irq_count;
 
-/** PE4 EXTI Line 4 下降沿中断标志 -- POS 限位1 (开门限位) */
-extern volatile uint8_t g_limit_pos1_irq_flag;
-
-/** PE5 EXTI Line 5 下降沿中断标志 -- POS 限位2 (关门限位) */
-extern volatile uint8_t g_limit_pos2_irq_flag;
-
-/** PC3 EXTI Line 3 下降沿中断标志（与 PD3 共用 EXTI3）-- JOY 限位2 (反转限位) */
-extern volatile uint8_t g_limit_joy2_irq_flag;
-
 /* ======== 函数声明 ======== */
 
 /*************************************************************************
@@ -39,26 +30,12 @@ extern volatile uint8_t g_limit_joy2_irq_flag;
 */
 void bsp_exti_needle_det_init(void);
 
-/*************************************************************************
-*    @brief        初始化限位开关 EXTI 中断（PE4/PE5/PC3）
-*    @param        None
-*    @retval       None
-*    @note         配置 PE4→EXTI4, PE5→EXTI5, PC3→EXTI3（与PD3共用）。
-*                  PC2/Joy LIMIT1 由轮询检测；PD1/PD2 的 EXTI1/2 由
-*                  bsp_exti_box_sensor_init() 固定配置。NVIC pri=5, sub=0。
-*                  必须在 bsp_gpio_init() 之后调用。
-*    @author       Code Agent
-*    @date         2026/07/10
-**************************************************************************
-*/
-void bsp_exti_limits_init(void);
 
 /*************************************************************************
 *    @brief        初始化 PD1/PD2 盒传感器下降沿 EXTI 与 DWT 微秒时基
 *    @param        None
 *    @retval       1 = 初始化成功，0 = DWT 周期计数器不可用
-*    @note         PD1 固定映射 EXTI1，PD2 固定映射 EXTI2；PC2 不再使用 EXTI2，
-*                  JOY 限位1继续由 10 ms 电平轮询检测。DWT CYCCNT 以 SystemCoreClock
+*    @note         PD1 固定映射 EXTI1，PD2 固定映射 EXTI2。DWT CYCCNT 以 SystemCoreClock
 *                  计数，供硬件边沿时间戳使用；调用必须在 bsp_clock_init() 后。
 **************************************************************************
 */
@@ -172,7 +149,7 @@ void bsp_exti_switch_to_pd4(void);
 *    @brief        把 EXTI4 端口源切回 PE4（POS 限位1）
 *    @param        None
 *    @retval       None
-*    @note         CHG-051。逐字还原 PE4 为浮空输入（与 bsp_exti_limits_init 一致）。
+*    @note         退出黑标模式时停用 EXTI4，并切回 PE4 端口源。
 *                  任何离开黑块模式的出口都必须调用。
 *                  禁止在中断服务函数内调用。
 *    @author       Code Agent

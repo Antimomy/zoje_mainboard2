@@ -42,7 +42,7 @@ extern motor_vib_t g_motor_vib;
 *                  2. 初始化 POS/JOY 舵机实例 (servo_pwm 驱动)
 *                  3. 初始化 VIB 实例 (TB67H450, PC4/PC5)
 *                  4. 创建 FreeRTOS 任务 "Task_MotorCtrl" (pri=4, stack=1024B)
-*                  必须在 bsp_gpio_init() 和 limit_switch_init() 之后调用
+*                  必须在 bsp_gpio_init() 之后调用
 *    @author       Antimomy
 *    @date         2026/05/29
 **************************************************************************

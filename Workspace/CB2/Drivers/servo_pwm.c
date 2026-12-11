@@ -1,4 +1,6 @@
 #include "servo_pwm.h"
+#include "motor_joy.h"
+#include "motor_pos.h"
 
 #include "bsp_rtt_log.h"
 
@@ -23,9 +25,6 @@
 /** 临时硬件诊断：PA0 固定高电平，PA1 固定低电平 */
 #define SERVO_PWM_STATIC_LEVEL_DIAG  0U
 
-/** 默认安全位置: 中位 1500us */
-#define SERVO_DEFAULT_PULSE_US  1500U
-
 /* ======== 私有函数声明 ======== */
 
 static void servo_pwm_gpio_init(void);
@@ -40,7 +39,7 @@ static void servo_pwm_gpio_init(void);
 *                  1. 使能 TIMER1 + GPIOA 时钟
 *                  2. PA0/PA1 配置为 AF 推挽输出
 *                  3. TIMER1 时基: 50Hz (20ms)
-*                  4. CH0/CH1 PWM 模式 1, 初始 1500us
+*                  4. CH0/CH1 PWM 模式 1, CH0 初始释放位, CH1 初始 0 度
 *                  5. 使能 TIMER1 输出通道
 *                  6. 使能 TIMER1 计数器
 *    @author       Code Agent
@@ -82,22 +81,24 @@ BaseType_t servo_pwm_init(void)
     /* CH0: PA0 -- POS 定位舵机 */
     timer_channel_output_config(TIMER1, TIMER_CH_0, &timer_ocintpara);
     timer_channel_output_mode_config(TIMER1, TIMER_CH_0, TIMER_OC_MODE_PWM1);
-    timer_channel_output_shadow_config(TIMER1, TIMER_CH_0, TIMER_OC_SHADOW_ENABLE);
 
     /* CH1: PA1 -- JOY 拨杆舵机 */
     timer_channel_output_config(TIMER1, TIMER_CH_1, &timer_ocintpara);
     timer_channel_output_mode_config(TIMER1, TIMER_CH_1, TIMER_OC_MODE_PWM1);
-    timer_channel_output_shadow_config(TIMER1, TIMER_CH_1, TIMER_OC_SHADOW_ENABLE);
 
 #if SERVO_PWM_STATIC_LEVEL_DIAG
     /* 诊断模式：CH0=100% 高电平，CH1=0% 低电平 */
     timer_channel_output_pulse_value_config(TIMER1, TIMER_CH_0, 20000U);
     timer_channel_output_pulse_value_config(TIMER1, TIMER_CH_1, 0U);
 #else
-    /* 6. 初始占空比 = 1500us (中位/安全位置) */
-    timer_channel_output_pulse_value_config(TIMER1, TIMER_CH_0, SERVO_DEFAULT_PULSE_US);
-    timer_channel_output_pulse_value_config(TIMER1, TIMER_CH_1, SERVO_DEFAULT_PULSE_US);
+    /* 启动计数前写入比较寄存器，首帧即为定位释放位和拨杆 0 度。 */
+    timer_channel_output_pulse_value_config(TIMER1, TIMER_CH_0,
+                                           SERVO_PWM_DEG_TO_US(MOTOR_POS_ANGLE_REVERSE));
+    timer_channel_output_pulse_value_config(TIMER1, TIMER_CH_1,
+                                           SERVO_PWM_DEG_TO_US(MOTOR_JOY_ANGLE_FORWARD));
 #endif
+    timer_channel_output_shadow_config(TIMER1, TIMER_CH_0, TIMER_OC_SHADOW_ENABLE);
+    timer_channel_output_shadow_config(TIMER1, TIMER_CH_1, TIMER_OC_SHADOW_ENABLE);
 
     /* 7. 使能 TIMER1 自动重载预装载 */
     timer_auto_reload_shadow_enable(TIMER1);
@@ -108,8 +109,9 @@ BaseType_t servo_pwm_init(void)
 #if SERVO_PWM_STATIC_LEVEL_DIAG
     LOG_INFO("[SERVO-DIAG] PA0=100%% HIGH, PA1=0%% LOW");
 #else
-    LOG_INFO("[SERVO] PWM init OK: 50Hz, CH0=PA0, CH1=PA1, inverted for isolator, default=%uus",
-             (unsigned int)SERVO_DEFAULT_PULSE_US);
+    LOG_INFO("[SERVO] PWM init OK: 50Hz, CH0=PA0/%uus, CH1=PA1/%uus, inverted for isolator",
+             (unsigned int)SERVO_PWM_DEG_TO_US(MOTOR_POS_ANGLE_REVERSE),
+             (unsigned int)SERVO_PWM_DEG_TO_US(MOTOR_JOY_ANGLE_FORWARD));
 #endif
 
     return pdPASS;

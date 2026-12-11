@@ -1,13 +1,11 @@
 /*************************************************************************
 *    @file        task_sensor.c
 *    @brief       传感器采集任务实现
-*    @note        10ms 周期轮询 8 路传感器/限位状态，缓存为位掩码供其他任务查询。
+*    @note        10ms 周期轮询 4 路功能传感器状态，缓存为位掩码供其他任务查询。
 *                负责:
 *                1. 周期性调用 sensor_input_poll() 更新功能传感器消抖状态
-*                2. 读取全部 8 路传感器消抖后状态并更新缓存位掩码
+*                2. 读取4 路传感器消抖后状态并更新缓存位掩码
 *                3. 处理 0x19 传感器状态查询命令（COMPLETE 帧回复）
-*    @note        电机限位通道 (limit_switch) 由 task_motor_ctrl 在 10ms 周期中
-*                 调用 limit_switch_poll()，task_sensor 仅读取已消抖的状态。
 *    @author      Antimomy
 *    @date        2026/05/29
 **************************************************************************
@@ -23,7 +21,6 @@
 #include "cmd_dispatch.h"
 #include "task_rs485_tx.h"
 #include "frame_builder.h"
-#include "limit_switch.h"
 #include "modbus_zdt.h"
 #include "motor_joy.h"
 #include "motor_pos.h"
@@ -65,7 +62,6 @@ static uint8_t g_tt_det_prev = 0U;
 *    @note         10ms 定时周期：
 *                  1. sensor_input_poll() -- 更新 4 路功能传感器消抖状态
 *                  2. 读取全部 8 路消抖后触发状态，组装位掩码写入 g_sensor_states
-*                  limit_switch_poll() 不在此调用，由 task_motor_ctrl 负责。
 *    @author       Antimomy
 *    @date         2026/05/29
 **************************************************************************
@@ -94,7 +90,7 @@ static void task_sensor_update_states(void);
 *    @note         内部依次完成:
 *                  1. 初始化缓存位掩码为 0
 *                  2. 创建 FreeRTOS 任务 "Task_Sensor" (pri=2, stack=512B)
-*                  必须在 sensor_input_init() 和 limit_switch_init() 之后调用。
+*                  必须在 sensor_input_init() 之后调用。
 *    @author       Antimomy
 *    @date         2026/05/29
 **************************************************************************
@@ -393,10 +389,6 @@ static void task_sensor_run(void *pvParameters)
 *                  bit 1: PD1 盒子位置检测 → sensor_input_is_triggered(BOX_DET)
 *                  bit 2: PD2 盒子零点检测 → sensor_input_is_triggered(BOX_ZERO)
 *                  bit 3: PD3 落针检测     → sensor_input_is_triggered(NEEDLE_DET)
-*                  bit 4: PE4 POS 限位1    → limit_switch_is_triggered(POS_LIMIT1)
-*                  bit 5: PE5 POS 限位2    → limit_switch_is_triggered(POS_LIMIT2)
-*                  bit 6: PC2 JOY 限位1    → limit_switch_is_triggered(JOY_LIMIT1)
-*                  bit 7: PC3 JOY 限位2    → limit_switch_is_triggered(JOY_LIMIT2)
 *    @author       Antimomy
 *    @date         2026/05/29
 **************************************************************************
@@ -433,19 +425,6 @@ static void task_sensor_update_states(void)
         g_needle_det_prev = needle_triggered;
     }
 
-    /* bit 4~7: 电机限位（limit_switch 管理，由 task_motor_ctrl 每 10ms 消抖） */
-    if (limit_switch_is_triggered(LIMIT_SWITCH_POS_LIMIT1) != 0U) {
-        states |= SENSOR_BIT_POS_LIMIT1;
-    }
-    if (limit_switch_is_triggered(LIMIT_SWITCH_POS_LIMIT2) != 0U) {
-        states |= SENSOR_BIT_POS_LIMIT2;
-    }
-    if (limit_switch_is_triggered(LIMIT_SWITCH_JOY_LIMIT1) != 0U) {
-        states |= SENSOR_BIT_JOY_LIMIT1;
-    }
-    if (limit_switch_is_triggered(LIMIT_SWITCH_JOY_LIMIT2) != 0U) {
-        states |= SENSOR_BIT_JOY_LIMIT2;
-    }
-
+    /* bit 4–7 保留，固定为 0。 */
     g_sensor_states = states;
 }

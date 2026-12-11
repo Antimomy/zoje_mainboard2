@@ -23,20 +23,10 @@ typedef enum {
     MOTOR_POS_FAULT           = 5   /* 其他故障（限位同时有效等） */
 } motor_pos_state_t;
 
-/*************************************************************************
-*    @brief        POS 限位开关索引枚举
-*    @note         OPEN 对应 PE4（开门限位/定位限位）
-*                 CLOSE 对应 PE5（关门限位/释放限位）
-**************************************************************************
-*/
-typedef enum {
-    MOTOR_POS_LIMIT_OPEN  = 0,  /* PE4 开门限位 */
-    MOTOR_POS_LIMIT_CLOSE = 1   /* PE5 关门限位 */
-} motor_pos_limit_t;
+
 
 /* ======== 常量定义 ======== */
 
-#define MOTOR_POS_DEBOUNCE_TICKS   2U      /* 消抖: 20ms / 10ms 轮询周期 = 2 tick */
 #define MOTOR_POS_DEFAULT_TIMEOUT  MOTOR_POS_MOVE_DELAY_MS /* 兼容参数；固定动作时长2s */
 #define MOTOR_POS_POLL_PERIOD_MS   10U     /* 轮询周期 10ms */
 #define MOTOR_POS_MOVE_DELAY_MS    2000U   /* 每次定位舵机动作固定运行 2 秒 */
@@ -60,10 +50,6 @@ typedef struct {
     motor_pos_state_t state;           /* 当前运行状态 */
     uint16_t          tick_counter;    /* 运行 tick 计数器 */
     uint16_t          timeout_ticks;   /* 固定动作时长 tick 数（2 秒） */
-    uint8_t           limit1_db_cnt;   /* PE4 限位消抖计数器 */
-    uint8_t           limit2_db_cnt;   /* PE5 限位消抖计数器 */
-    uint8_t           limit1_state;    /* PE4 消抖后稳定值: 0=触发/1=未触发 */
-    uint8_t           limit2_state;    /* PE5 消抖后稳定值: 0=触发/1=未触发 */
 } motor_pos_t;
 
 /* ======== 函数声明 ======== */
@@ -73,7 +59,7 @@ typedef struct {
 *    @param        motor      电机控制实例指针
 *    @param        timeout_ms 兼容旧接口，当前固定动作时长为 2 秒
 *    @retval       None
-*    @note         初始化后舵机处于中位安全位置 (45度/1500us)，状态为 IDLE
+*    @note         初始化后舵机处于释放位置 (90度/2000us)，状态为 IDLE
 *                 timeout_ms 不影响固定动作时长
 *                 必须先调用 servo_pwm_init() 完成 TIMER1 初始化
 *    @author       Code Agent
@@ -173,18 +159,6 @@ void motor_pos_poll(motor_pos_t *motor);
 */
 motor_pos_state_t motor_pos_get_state(motor_pos_t *motor);
 
-/*************************************************************************
-*    @brief        查询指定限位是否已触发（消抖后稳定值）
-*    @param        motor 电机控制实例指针
-*    @param        limit 限位编号
-*    @retval       1 = 限位已触发
-*    @retval       0 = 限位未触发 或 参数无效
-*    @note         调用前必须先周期性调用 motor_pos_poll() 更新消抖状态
-*    @author       Code Agent
-*    @date         2026/07/20
-**************************************************************************
-*/
-uint8_t motor_pos_is_limit_triggered(motor_pos_t *motor, motor_pos_limit_t limit);
 
 /*************************************************************************
 *    @brief        POS 旧超时接口（兼容保留，实际动作时长固定 2 秒）

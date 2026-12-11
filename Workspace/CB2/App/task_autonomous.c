@@ -24,7 +24,6 @@
 #include "proto_types.h"
 #include "task_motor_ctrl.h"
 #include "task_sensor.h"
-#include "limit_switch.h"
 #include "motor_joy.h"
 #include "sensor_input.h"
 
